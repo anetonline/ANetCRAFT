@@ -73,6 +73,7 @@
 #include <i86.h>
 #endif
 #include "ODCore.h"
+#include "ODBitmap.h"
 #include "ODGen.h"
 #include "ODPlat.h"
 #include "ODScrn.h"
@@ -83,6 +84,9 @@
 #include "ODSafe.h"
 #include "ODSync.h"
 #include "ODVScrn.h"
+#ifdef OD_UNIX_LOCAL_DISPLAY
+#include "ODUnixDisplay.h"
+#endif
 #ifdef ODPLAT_WIN32
 #include "ODConsole.h"
 #include "ODKrnl.h"
@@ -95,11 +99,21 @@
 /* ========================================================================= */
 
 /* Manifest constants used in this module. */
-#define SCREEN_BUFFER_SIZE          (OD_SCREEN_WIDTH * OD_SCREEN_HEIGHT * 2)
-#define SCREEN_BUFFER_SEGMENT_SIZE  (SCREEN_BUFFER_SIZE / 16)
 #define BYTES_PER_CHAR              2
-#define BUFFER_LINE_BYTES           (OD_SCREEN_WIDTH * BYTES_PER_CHAR)
 #define LINE_BUFFER_SIZE            (OD_SCREEN_WIDTH + 1)
+#if defined(ODPLAT_WIN32) || defined(ODPLAT_NIX)
+INT nODScrnWidth = OD_SCREEN_WIDTH;
+INT nODScrnHeight = OD_SCREEN_HEIGHT;
+#define LOCAL_SCREEN_WIDTH          nODScrnWidth
+#define LOCAL_SCREEN_HEIGHT         nODScrnHeight
+#else
+#define LOCAL_SCREEN_WIDTH          OD_SCREEN_WIDTH
+#define LOCAL_SCREEN_HEIGHT         OD_SCREEN_HEIGHT
+#endif
+#define SCREEN_BUFFER_SIZE          (OD_SCREEN_WIDTH * OD_SCREEN_HEIGHT * BYTES_PER_CHAR)
+#define LOCAL_SCREEN_BYTES          (LOCAL_SCREEN_WIDTH * LOCAL_SCREEN_HEIGHT * BYTES_PER_CHAR)
+#define SCREEN_BUFFER_SEGMENT_SIZE  (SCREEN_BUFFER_SIZE / 16)
+#define BUFFER_LINE_BYTES           (LOCAL_SCREEN_WIDTH * BYTES_PER_CHAR)
 
 
 /* Private variables used by the screen I/O functions. */
@@ -162,6 +176,9 @@ static void ODScrnScrollUpAndInvalidate(void);
 
 #ifdef ODPLAT_WIN32
 
+#define OD_SCREEN_BLINK_TIMER 1
+#define OD_SCREEN_BLINK_PHASE_MS 266U
+
 /* Handle to the screen window. */
 static HWND hwndScreenWindow;
 
@@ -175,7 +192,10 @@ static BOOL bScreenDirty;
 static BYTE btDisplayCursorColumn;
 static BYTE btDisplayCursorRow;
 static BOOL bDisplayCaretOn;
+static BOOL bDisplayHasBlink;
+static BOOL bDisplayBlinkHidden;
 static BOOL ODScrnPublishConsole(void);
+BOOL bODExpandedConsole;
 
 /* Does the screen window currently have input focus? */
 BOOL bScreenHasFocus;
@@ -371,8 +391,21 @@ LRESULT CALLBACK ODScrnWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
          CREATESTRUCT *pCreateStruct = (CREATESTRUCT *)lParam;
          hInstance = (HINSTANCE)pCreateStruct->lpCreateParams;
          SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)hInstance);
+         SetTimer(hwnd, OD_SCREEN_BLINK_TIMER, OD_SCREEN_BLINK_PHASE_MS, NULL);
          break;
       }
+
+      case WM_TIMER:
+         if(wParam != OD_SCREEN_BLINK_TIMER)
+            return(DefWindowProc(hwnd, uMsg, wParam, lParam));
+         ODMutexLock(&ScreenPresentationMutex);
+         if(bDisplayHasBlink)
+         {
+            bDisplayBlinkHidden = !bDisplayBlinkHidden;
+            InvalidateRect(hwnd, NULL, FALSE);
+         }
+         ODMutexUnlock(&ScreenPresentationMutex);
+         break;
 
       case WM_PAINT:
       {
@@ -456,6 +489,7 @@ LRESULT CALLBACK ODScrnWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       }
 
       case WM_DESTROY:
+         KillTimer(hwnd, OD_SCREEN_BLINK_TIMER);
          ODMutexLock(&ScreenPresentationMutex);
          if(hwndScreenWindow == hwnd)
             hwndScreenWindow = NULL;
@@ -513,7 +547,7 @@ static void ODScrnPaint(HDC hdc, INT nLeft, INT nTop, INT nRight, INT nBottom)
    INT nStartColumn;
    INT nEndColumn;
    BYTE *pbtBufferContents;
-   char achStringToOutput[OD_SCREEN_WIDTH];
+   char achStringToOutput[UCHAR_MAX];
    char *pchNextChar;
    BYTE btCurrentAttribute;
 
@@ -529,8 +563,8 @@ static void ODScrnPaint(HDC hdc, INT nLeft, INT nTop, INT nRight, INT nBottom)
    ODMutexLock(&ScreenPresentationMutex);
 
    /* Ensure that parameters are within valid range. */
-   if(nRight >= OD_SCREEN_WIDTH) nRight = OD_SCREEN_WIDTH - 1;
-   if(nBottom >= OD_SCREEN_HEIGHT) nBottom = OD_SCREEN_HEIGHT - 1;
+   if(nRight >= LOCAL_SCREEN_WIDTH) nRight = LOCAL_SCREEN_WIDTH - 1;
+   if(nBottom >= LOCAL_SCREEN_HEIGHT) nBottom = LOCAL_SCREEN_HEIGHT - 1;
 
    /* Save the current state of the device context so that we can restore */
    /* it before returning.                                                */
@@ -546,19 +580,22 @@ static void ODScrnPaint(HDC hdc, INT nLeft, INT nTop, INT nRight, INT nBottom)
       /* Obtain a pointer to the first byte representing this line in */
       /* the screen buffer.                                           */
       pbtBufferContents = (BYTE *)pDisplayBuffer +
-         ((nCurrentLine * OD_SCREEN_WIDTH) + nLeft) * 2;
+         ((nCurrentLine * LOCAL_SCREEN_WIDTH) + nLeft) * BYTES_PER_CHAR;
 
       /* Loop for each portion of this line that can be drawn in a single */
       /* TextOut() call.                                                  */
       for(nStartColumn = nLeft; nStartColumn <= nRight;
          nStartColumn = nEndColumn)
       {
+         BOOL bHideText;
+
          /* Begin constructing a string containing the text to output */
          /* in this call to TextOut().                                */
          pchNextChar = achStringToOutput;
 
          /* Determine the color of this portion. */
          btCurrentAttribute = pbtBufferContents[1];
+         bHideText = bDisplayBlinkHidden && (btCurrentAttribute & 0x80);
 
          /* Loop, finding the first column that has an incompatible color. */
          for(nEndColumn = nStartColumn; nEndColumn <= nRight; ++nEndColumn)
@@ -571,7 +608,7 @@ static void ODScrnPaint(HDC hdc, INT nLeft, INT nTop, INT nRight, INT nBottom)
             }
 
             /* Otherwise, add this character to the string to output. */
-            *pchNextChar++ = *pbtBufferContents;
+            *pchNextChar++ = bHideText ? ' ' : *pbtBufferContents;
 
             /* Move to the next position in the buffer. */
             pbtBufferContents += 2;
@@ -580,7 +617,7 @@ static void ODScrnPaint(HDC hdc, INT nLeft, INT nTop, INT nRight, INT nBottom)
          /* Change current display colors to match the current color */
          /* attribute.                                               */
          SetTextColor(hdc, acrPCTextColors[btCurrentAttribute & 0x0f]);
-         SetBkColor(hdc, acrPCTextColors[(btCurrentAttribute & 0xf0) >> 4]);
+         SetBkColor(hdc, acrPCTextColors[(btCurrentAttribute & 0x70) >> 4]);
 
          /* Output the string. */
          TextOut(hdc,
@@ -625,6 +662,18 @@ static void ODScrnInvalidate(BYTE btLeft, BYTE btTop, BYTE btRight,
    bScreenDirty = TRUE;
 }
 
+static BOOL ODScrnHasBlink(const BYTE *pCells)
+{
+   unsigned nAttribute;
+
+   for(nAttribute = 1; nAttribute < (unsigned)LOCAL_SCREEN_BYTES; nAttribute += BYTES_PER_CHAR)
+   {
+      if(pCells[nAttribute] & 0x80)
+         return(TRUE);
+   }
+   return(FALSE);
+}
+
 
 /* ----------------------------------------------------------------------------
  * ODScrnPublish()
@@ -649,10 +698,11 @@ void ODScrnPublish(void)
    pOldDisplayBuffer = pDisplayBuffer;
    pDisplayBuffer = pScrnBuffer;
    pScrnBuffer = pOldDisplayBuffer;
-   memcpy(pScrnBuffer, pDisplayBuffer, SCREEN_BUFFER_SIZE);
+   memcpy(pScrnBuffer, pDisplayBuffer, LOCAL_SCREEN_BYTES);
    btDisplayCursorColumn = btCursorColumn + btLeftBoundary;
    btDisplayCursorRow = btCursorRow + btTopBoundary;
    bDisplayCaretOn = bCaretOn;
+   bDisplayHasBlink = ODScrnHasBlink(pDisplayBuffer);
    bScreenDirty = FALSE;
    if(hwndScreenWindow != NULL)
       InvalidateRect(hwndScreenWindow, NULL, FALSE);
@@ -748,8 +798,8 @@ void ODScrnAdjustWindows(void)
    nBottomFrameUsed = ODFrameGetUsedClientAtBottom(hwndFrame);
 
    /* Determine the new required size of the window's client area. */
-   nNewClientWidth = nFontCellWidth * OD_SCREEN_WIDTH;
-   nNewClientHeight = nFontCellHeight * OD_SCREEN_HEIGHT;
+   nNewClientWidth = nFontCellWidth * LOCAL_SCREEN_WIDTH;
+   nNewClientHeight = nFontCellHeight * LOCAL_SCREEN_HEIGHT;
 
    /* Determine the size of the window's non-client area. */
    GetClientRect(hwndScreen, &rcClient);
@@ -914,10 +964,20 @@ tODResult ODScrnInitialize(void)
    BOOL bClear = TRUE;
 #endif
 
+#if defined(ODPLAT_WIN32) || defined(ODPLAT_NIX)
+   nODScrnWidth = OD_SCREEN_WIDTH;
+   nODScrnHeight = OD_SCREEN_HEIGHT;
+   if(od_control.baud == 0)
+   {
+      nODScrnWidth = ODLocalTextWidth(od_control.user_screenwidth);
+      nODScrnHeight = ODLocalTextHeight(od_control.user_screen_length);
+   }
+#endif
+
 #ifdef ODPLAT_DOS32
    if(od_control.od_silent_mode)
    {
-      pAllocatedBufferMemory = malloc(SCREEN_BUFFER_SIZE);
+      pAllocatedBufferMemory = malloc(LOCAL_SCREEN_BYTES);
       if(pAllocatedBufferMemory == NULL)
          return(kODRCNoMemory);
       pScrnBuffer = pAllocatedBufferMemory;
@@ -973,7 +1033,7 @@ tODResult ODScrnInitialize(void)
 #endif
       /* Allocate memory for screen buffer, using standard pointer type */
       /* for current memory model.                                      */
-      pAllocatedBufferMemory = malloc(SCREEN_BUFFER_SIZE);
+      pAllocatedBufferMemory = malloc(LOCAL_SCREEN_BYTES);
 
       if(pAllocatedBufferMemory == NULL)
       {
@@ -1098,15 +1158,18 @@ tODResult ODScrnInitialize(void)
 
 #ifdef ODPLAT_WIN32
    /* Allocate the application screen buffer used by both presenters. */
-   pScrnBuffer = malloc(SCREEN_BUFFER_SIZE);
+   pScrnBuffer = malloc(LOCAL_SCREEN_BYTES);
 
    if(pScrnBuffer == NULL)
    {
       return(kODRCNoMemory);
    }
+   bODExpandedConsole = FALSE;
    if(ODPlatGetWindowsSubsystem() == kODWindowsSubsystemConsole)
    {
-      if(!od_control.od_silent_mode && !ODConsoleInitialize())
+      bODExpandedConsole = od_control.baud == 0
+         && (nODScrnWidth > OD_SCREEN_WIDTH || od_control.user_screen_length > 23);
+      if(!od_control.od_silent_mode && !ODConsoleInitialize(nODScrnWidth, nODScrnHeight))
       {
          if(od_control.baud == 0)
          {
@@ -1119,7 +1182,7 @@ tODResult ODScrnInitialize(void)
    }
    else
    {
-      pDisplayBuffer = malloc(SCREEN_BUFFER_SIZE);
+      pDisplayBuffer = malloc(LOCAL_SCREEN_BYTES);
       if(pDisplayBuffer == NULL)
       {
          free(pScrnBuffer);
@@ -1137,14 +1200,16 @@ tODResult ODScrnInitialize(void)
    }
    bScreenPresentationActive = TRUE;
    bScreenDirty = FALSE;
+   bDisplayHasBlink = FALSE;
+   bDisplayBlinkHidden = FALSE;
    hwndScreenWindow = NULL;
 #endif /* ODPLAT_WIN32 */
 
    /* Initialize display system variables. */
    btLeftBoundary = 0;
-   btRightBoundary = 79;
+   btRightBoundary = (BYTE)(LOCAL_SCREEN_WIDTH - 1);
    btTopBoundary = 0;
-   btBottomBoundary = 24;
+   btBottomBoundary = (BYTE)(LOCAL_SCREEN_HEIGHT - 1);
    btCurrentAttribute = 0x07;
    bScrollEnabled = 1;
 
@@ -1156,20 +1221,29 @@ tODResult ODScrnInitialize(void)
    ODScrnClear();
 #endif
 
+#ifdef ODPLAT_WIN32
+   if(bODExpandedConsole)
+      btBottomBoundary = (BYTE)(MAX(23, MIN(od_control.user_screen_length,
+         nODScrnHeight)) - 1);
+#endif
+
    /* Enable flashing cursor. */
    bCaretOn = FALSE;
    ODScrnEnableCaret(TRUE);
 
 #ifdef ODPLAT_WIN32
-   /* Before the GUI exists, make both presentation buffers represent the
-    * same initial generation. Console output is first published after the
-    * dynamically sized session screen has been initialized. */
+   /* Initialize the display snapshot from the local buffer when allocated.
+    * The console publishes directly from the local buffer at the next
+    * presentation boundary. */
    if(pDisplayBuffer != NULL)
-      memcpy(pDisplayBuffer, pScrnBuffer, SCREEN_BUFFER_SIZE);
+      memcpy(pDisplayBuffer, pScrnBuffer, LOCAL_SCREEN_BYTES);
    btDisplayCursorColumn = btCursorColumn + btLeftBoundary;
    btDisplayCursorRow = btCursorRow + btTopBoundary;
    bDisplayCaretOn = bCaretOn;
    bScreenDirty = ODPlatGetWindowsSubsystem() == kODWindowsSubsystemConsole;
+#endif
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   ODScrnPublish();
 #endif
 
    /* Return with success. */
@@ -1188,6 +1262,12 @@ tODResult ODScrnInitialize(void)
  */
 void ODScrnShutdown(void)
 {
+#ifdef OD_WINDOWS_LOCAL_DISPLAY
+   ODBitmapShutdown();
+#endif
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   ODUnixDisplayStop();
+#endif
 #ifdef ODPLAT_WIN32
    if(bScreenPresentationActive)
    {
@@ -1219,6 +1299,18 @@ void ODScrnShutdown(void)
 #endif
 #endif
 }
+
+#ifdef OD_UNIX_LOCAL_DISPLAY
+void ODScrnPublish(void)
+{
+   if(pScrnBuffer != NULL && !od_control.od_silent_mode)
+   {
+      ODUnixDisplayPublish(pScrnBuffer, nODScrnWidth, nODScrnHeight,
+         btCursorColumn + btLeftBoundary,
+         btCursorRow + btTopBoundary, bCaretOn);
+   }
+}
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -1380,12 +1472,20 @@ void ODScrnEnableCaret(BOOL bEnable)
    if(!bCaretPresentationChange)
       bRequestedCaretOn = bEnable;
 
+#if defined(ODPLAT_DOS) || defined(ODPLAT_DOS32)
+   if(od_control.od_silent_mode)
+      return;
+#endif
+
 #ifdef ODPLAT_WIN32
    if(bCaretOn != (BYTE)bEnable)
    {
       bCaretOn = (BYTE)bEnable;
       bScreenDirty = TRUE;
    }
+#endif
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   bCaretOn = (BYTE)bEnable;
 #endif
 
 #ifdef ODPLAT_DOS
@@ -1593,6 +1693,7 @@ INT ODVCALL ODScrnPrintf(char *pszFormat, ...)
 void ODCALL ODScrnDisplayChar(unsigned char chToOutput)
 {
    BYTE ODFAR *pbtDest;
+   INT nTabColumn;
 
    if(ODSessionScreenIsEmulating())
    {
@@ -1642,8 +1743,8 @@ void ODCALL ODScrnDisplayChar(unsigned char chToOutput)
 
       case '\t':
          /* If tab character. */
-         btCursorColumn = ((btCursorColumn / 8) + 1) * 8;
-         if(btCursorColumn > btRightBoundary - btLeftBoundary)
+         nTabColumn = ((btCursorColumn / 8) + 1) * 8;
+         if(nTabColumn > btRightBoundary - btLeftBoundary)
          {
             btCursorColumn = 0;
 
@@ -1657,6 +1758,8 @@ void ODCALL ODScrnDisplayChar(unsigned char chToOutput)
                ODScrnScrollUpAndInvalidate();
             }
          }
+         else
+            btCursorColumn = (BYTE)nTabColumn;
          break;
 
       case '\a':
@@ -1674,7 +1777,7 @@ void ODCALL ODScrnDisplayChar(unsigned char chToOutput)
          *pbtDest = btCurrentAttribute;
 
          ASSERT(pbtDest >= (BYTE ODFAR *)pScrnBuffer);
-         ASSERT(pbtDest < (BYTE ODFAR *)pScrnBuffer + SCREEN_BUFFER_SIZE);
+         ASSERT(pbtDest < (BYTE ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES);
 
 #ifdef ODPLAT_WIN32
          /* Force the updated area of the screen window to be redrawn. */
@@ -1834,11 +1937,11 @@ void ODScrnClear(void)
       return;
    }
    pDest = (WORD ODFAR *)pScrnBuffer
-      + ((btTopBoundary * OD_SCREEN_WIDTH) + btLeftBoundary);
+      + ((btTopBoundary * LOCAL_SCREEN_WIDTH) + btLeftBoundary);
    wBlank = (((WORD)btCurrentAttribute) << 8) | 32;
    btCurLine = (btBottomBoundary - btTopBoundary) + 1;
    btColumnStart = (btRightBoundary - btLeftBoundary) + 1;
-   btSkip = OD_SCREEN_WIDTH - btColumnStart;
+   btSkip = LOCAL_SCREEN_WIDTH - btColumnStart;
 
    /* Clear contents of current window. */
    do
@@ -1847,7 +1950,7 @@ void ODScrnClear(void)
       do
       {
          ASSERT(pDest >= (WORD ODFAR *)pScrnBuffer);
-         ASSERT(pDest <= (WORD ODFAR *)pScrnBuffer + 2000);
+         ASSERT(pDest <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          *(pDest++) = wBlank;
       } while ((--btCurColumn) != 0);
       pDest += btSkip;
@@ -1909,17 +2012,17 @@ static void ODScrnScrollUpAndInvalidate(void)
 static void ODScrnScrollUpOneLine(void)
 {
    WORD ODFAR *pwDest = (WORD ODFAR *)pScrnBuffer
-      + (btTopBoundary * OD_SCREEN_WIDTH + btLeftBoundary);
+      + (btTopBoundary * LOCAL_SCREEN_WIDTH + btLeftBoundary);
    WORD ODFAR *pwSource;
    BYTE btCurColumn;
    BYTE btCurLine = btBottomBoundary - btTopBoundary;
    BYTE btColumnStart = btRightBoundary - btLeftBoundary + 1;
-   BYTE btSkip = OD_SCREEN_WIDTH - btColumnStart;
+   BYTE btSkip = LOCAL_SCREEN_WIDTH - btColumnStart;
    WORD wBlank = (((WORD)btCurrentAttribute) << 8) | 32;
 
-   pwSource = pwDest + OD_SCREEN_WIDTH;
+   pwSource = pwDest + LOCAL_SCREEN_WIDTH;
 
-   ASSERT(btSkip >= 0 && btSkip <= OD_SCREEN_WIDTH);
+   ASSERT(btSkip >= 0 && btSkip <= LOCAL_SCREEN_WIDTH);
 
    /* Move text in area of window up one line. */
    while(btCurLine-- != 0)
@@ -1928,9 +2031,9 @@ static void ODScrnScrollUpOneLine(void)
       do
       {
          ASSERT(pwDest >= (WORD ODFAR *)pScrnBuffer);
-         ASSERT(pwDest <= (WORD ODFAR *)pScrnBuffer + 2000);
+         ASSERT(pwDest <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          ASSERT(pwSource >= (WORD ODFAR *)pScrnBuffer);
-         ASSERT(pwSource <= (WORD ODFAR *)pScrnBuffer+2000);
+         ASSERT(pwSource <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          *(pwDest++) = *(pwSource++);
       } while((--btCurColumn) != 0);
       pwDest += btSkip;
@@ -1942,7 +2045,7 @@ static void ODScrnScrollUpOneLine(void)
    do
    {
       ASSERT(pwDest >= (WORD ODFAR *)pScrnBuffer);
-      ASSERT(pwDest <= (WORD ODFAR *)pScrnBuffer + 2000);
+      ASSERT(pwDest <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
       *(pwDest++) = wBlank;
    } while((--btCurColumn) != 0);
 }
@@ -1988,10 +2091,10 @@ BOOL ODCALL ODScrnGetText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
    pwBuffer = (WORD *)pbtBuffer;
    pSource = (WORD ODFAR *)pScrnBuffer
       + ((((--btTop) + btTopBoundary)
-      * OD_SCREEN_WIDTH) + btLeftBoundary + (--btLeft));
+      * LOCAL_SCREEN_WIDTH) + btLeftBoundary + (--btLeft));
    btCurLine = (--btBottom) - btTop + 1;
    btColumnStart = (--btRight) - btLeft + 1;
-   btSkip = OD_SCREEN_WIDTH - btColumnStart;
+   btSkip = LOCAL_SCREEN_WIDTH - btColumnStart;
 
    ASSERT(btLeft >= 0);
    ASSERT(btTop >= 0);
@@ -2006,9 +2109,9 @@ BOOL ODCALL ODScrnGetText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
       do
       {
          ASSERT(pSource >= (WORD ODFAR *)pScrnBuffer);
-         ASSERT(pSource <= (WORD ODFAR *)pScrnBuffer + 2000);
+         ASSERT(pSource <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          ASSERT(pwBuffer >= (WORD *)pbtBuffer);
-         ASSERT(pwBuffer <= (WORD *)pbtBuffer + 2000);
+         ASSERT(pwBuffer <= (WORD *)pbtBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          *(pwBuffer++) = *(pSource++);
       } while ((--btCurColumn) != 0);
       pSource += btSkip;
@@ -2056,10 +2159,10 @@ BOOL ODCALL ODScrnPutText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
    pwBuffer = (WORD *)pbtBuffer;
    pDest = (WORD ODFAR *)pScrnBuffer
       + ((((--btTop) + btTopBoundary)
-      * OD_SCREEN_WIDTH) + btLeftBoundary + (--btLeft));
+      * LOCAL_SCREEN_WIDTH) + btLeftBoundary + (--btLeft));
    btCurLine = (--btBottom) - btTop + 1;
    btColumnStart = (--btRight) - btLeft + 1;
-   btSkip = OD_SCREEN_WIDTH - btColumnStart;
+   btSkip = LOCAL_SCREEN_WIDTH - btColumnStart;
 
    ASSERT(btLeft >= 0 && btTop >= 0);
    ASSERT(btLeft <= btRightBoundary - btLeftBoundary);
@@ -2076,9 +2179,9 @@ BOOL ODCALL ODScrnPutText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
       do
       {
          ASSERT(pDest >= (WORD ODFAR *)pScrnBuffer);
-         ASSERT(pDest <= (WORD ODFAR *)pScrnBuffer + 2000);
+         ASSERT(pDest <= (WORD ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          ASSERT(pwBuffer >= (WORD *)pbtBuffer);
-         ASSERT(pwBuffer <= (WORD *)pbtBuffer + 2000);
+         ASSERT(pwBuffer <= (WORD *)pbtBuffer + LOCAL_SCREEN_BYTES / BYTES_PER_CHAR);
          *(pDest++) = *(pwBuffer++);
       } while ((--btCurColumn) != 0);
       pDest += btSkip;
@@ -2140,7 +2243,7 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
    BYTE ODFAR *pDest;
    BYTE btLeftColumn;
    BYTE btAttribute;
-   BYTE btCurrentColumn;
+   INT nCurrentColumn;
    BYTE btBottom;
 #ifdef ODPLAT_WIN32
    BOOL bAnythingInvalid = FALSE;
@@ -2175,9 +2278,9 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
       btCursorRow = btBottomBoundary - btTopBoundary;
    }
 
-   btCurrentColumn = btCursorColumn;
+   nCurrentColumn = btCursorColumn;
 
-   btLeftColumn = btRightBoundary - (btCurrentColumn + btLeftBoundary);
+   btLeftColumn = btRightBoundary - (nCurrentColumn + btLeftBoundary);
    pDest = (BYTE ODFAR *) pScrnBuffer + (((btTopBoundary + btCursorRow)
       * BUFFER_LINE_BYTES)
       + (btLeftBoundary + btCursorColumn) * BYTES_PER_CHAR);
@@ -2185,11 +2288,11 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
    while(nCharsLeft--)
    {
       ASSERT(pDest >= (BYTE ODFAR *)pScrnBuffer);
-      ASSERT(pDest <= (BYTE ODFAR *)pScrnBuffer + SCREEN_BUFFER_SIZE);
+      ASSERT(pDest <= (BYTE ODFAR *)pScrnBuffer + LOCAL_SCREEN_BYTES);
       switch(*pchCurrentChar)
       {
          case '\r':
-            btCurrentColumn = 0;
+            nCurrentColumn = 0;
             btLeftColumn = btRightBoundary - btLeftBoundary;
             pDest = (BYTE ODFAR *)pScrnBuffer + ((btTopBoundary + btCursorRow)
                * BUFFER_LINE_BYTES + btLeftBoundary * BYTES_PER_CHAR);
@@ -2227,10 +2330,10 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
 
          case '\t':
             /* If tab character. */
-            btCurrentColumn = ((btCurrentColumn / 8) + 1) * 8;
-            if(btCurrentColumn > btRightBoundary - btLeftBoundary)
+            nCurrentColumn = ((nCurrentColumn / 8) + 1) * 8;
+            if(nCurrentColumn > btRightBoundary - btLeftBoundary)
             {
-               btCurrentColumn = 0;
+               nCurrentColumn = 0;
 
                /* If moving cursor down one line advances past end of window. */
                if(++btCursorRow > btBottomBoundary - btTopBoundary)
@@ -2258,14 +2361,15 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
             /* Determine new buffer destination address. */
             pDest = (BYTE ODFAR *) pScrnBuffer
                + (((btTopBoundary + btCursorRow) * BUFFER_LINE_BYTES)
-               + (btLeftBoundary + btCurrentColumn) * BYTES_PER_CHAR);
+               + (btLeftBoundary + nCurrentColumn) * BYTES_PER_CHAR);
+            btLeftColumn = btRightBoundary - btLeftBoundary - nCurrentColumn;
             pchCurrentChar++;
             break;
 
          case '\b':
-            if(btCurrentColumn > 0)
+            if(nCurrentColumn > 0)
             {
-               --btCurrentColumn;
+               --nCurrentColumn;
                pDest-=2;
                btLeftColumn++;
             }
@@ -2281,14 +2385,14 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
             if(!bAnythingInvalid)
             {
                bAnythingInvalid = TRUE;
-               btLeftMost = btLeftBoundary + btCurrentColumn;
-               btRightMost = btLeftBoundary + btCurrentColumn;
+               btLeftMost = btLeftBoundary + nCurrentColumn;
+               btRightMost = btLeftBoundary + nCurrentColumn;
                btTopMost = btTopBoundary + btCursorRow;
                btBottomMost = btTopBoundary + btCursorRow;
             }
             else
             {
-               BYTE btColumn = btLeftBoundary + btCurrentColumn;
+               BYTE btColumn = btLeftBoundary + nCurrentColumn;
                BYTE btRow = btTopBoundary + btCursorRow;
 
                if(btColumn < btLeftMost) btLeftMost = btColumn;
@@ -2299,11 +2403,11 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
 
             if(btLeftColumn--)
             {
-               ++btCurrentColumn;
+               ++nCurrentColumn;
             }
             else
             {
-               btCurrentColumn = 0;
+               nCurrentColumn = 0;
                btLeftColumn = btRightBoundary - btLeftBoundary;
 
                if(btCursorRow < btBottom)
@@ -2330,7 +2434,7 @@ void ODCALL ODScrnDisplayBuffer(const char *pBuffer, INT nCharsToDisplay)
       }
    }
 
-   btCursorColumn = btCurrentColumn;
+   btCursorColumn = (BYTE)nCurrentColumn;
    ODScrnUpdateCaretPos();
 
 #ifdef ODPLAT_WIN32
@@ -2377,26 +2481,31 @@ BOOL ODScrnCopyText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
    BYTE btDestColumn, BYTE btDestRow)
 {
    void *pScrnBuffer;
+   const INT nWidth = btRightBoundary - btLeftBoundary + 1;
+   const INT nHeight = btBottomBoundary - btTopBoundary + 1;
 
    if(ODSessionScreenIsEmulating())
       return(ODSessionScreenCopyText(btLeft, btTop, btRight, btBottom,
          btDestColumn, btDestRow));
+   if(btLeft == 0 || btTop == 0 || btRight == 0 || btBottom == 0
+      || btDestColumn == 0 || btDestRow == 0)
+      return(FALSE);
    ASSERT(btLeft >= 0 && btTop >= 0);
-   ASSERT(btLeft <= btRightBoundary - btLeftBoundary);
-   ASSERT(btTop <= btBottomBoundary - btTopBoundary);
+   ASSERT(btLeft <= nWidth);
+   ASSERT(btTop <= nHeight);
    ASSERT(btRight >= 0 && btBottom >= 0);
-   ASSERT(btRight <= btRightBoundary - btLeftBoundary);
-   ASSERT(btBottom <= btBottomBoundary - btTopBoundary);
+   ASSERT(btRight <= nWidth);
+   ASSERT(btBottom <= nHeight);
    ASSERT(btDestColumn >= 0 && btDestRow >= 0);
-   ASSERT(btDestColumn <= btRightBoundary - btLeftBoundary);
-   ASSERT(btDestRow <= btBottomBoundary - btTopBoundary);
+   ASSERT(btDestColumn <= nWidth);
+   ASSERT(btDestRow <= nHeight);
 
-   if(btLeft > btRightBoundary - btLeftBoundary
-      || btTop > btBottomBoundary - btTopBoundary
-      || btRight > btRightBoundary - btLeftBoundary
-      || btBottom > btBottomBoundary - btTopBoundary
-      || btDestColumn > btRightBoundary - btLeftBoundary
-      || btDestRow > btBottomBoundary - btTopBoundary)
+   if(btLeft > nWidth
+      || btTop > nHeight
+      || btRight > nWidth
+      || btBottom > nHeight
+      || btDestColumn > nWidth
+      || btDestRow > nHeight)
    {
       return(FALSE);
    }
@@ -2404,9 +2513,9 @@ BOOL ODScrnCopyText(BYTE btLeft, BYTE btTop, BYTE btRight, BYTE btBottom,
    if(btLeft > btRight
       || btTop > btBottom
       || btDestColumn + (btRight - btLeft)
-         > btRightBoundary - btLeftBoundary
+         > nWidth
       || btDestRow + (btBottom - btTop)
-         > btBottomBoundary - btTopBoundary)
+         > nHeight)
    {
       return(FALSE);
    }
@@ -2905,7 +3014,7 @@ static BYTE ODFAR *ODSessionScreenCell(INT nColumn, INT nRow)
 }
 
 #ifdef ODPLAT_WIN32
-static void ODScrnConsoleCopyPersonalityRow(BYTE *pDestination, INT nWidth,
+static void ODScrnConsoleCopyLocalRow(BYTE *pDestination, INT nWidth,
    INT nSourceRow)
 {
    BYTE *pSource;
@@ -2916,10 +3025,10 @@ static void ODScrnConsoleCopyPersonalityRow(BYTE *pDestination, INT nWidth,
    INT nColumn;
 
    pSource = (BYTE *)pScrnBuffer + nSourceRow * BUFFER_LINE_BYTES;
-   nCopyWidth = nWidth < OD_SCREEN_WIDTH ? nWidth : OD_SCREEN_WIDTH;
-   nOffset = nWidth > OD_SCREEN_WIDTH ? (nWidth - OD_SCREEN_WIDTH) / 2 : 0;
+   nCopyWidth = nWidth < LOCAL_SCREEN_WIDTH ? nWidth : LOCAL_SCREEN_WIDTH;
+   nOffset = nWidth > LOCAL_SCREEN_WIDTH ? (nWidth - LOCAL_SCREEN_WIDTH) / 2 : 0;
    btLeftAttribute = pSource[1] & 0xf0;
-   btRightAttribute = pSource[(OD_SCREEN_WIDTH - 1) * 2 + 1] & 0xf0;
+   btRightAttribute = pSource[(LOCAL_SCREEN_WIDTH - 1) * 2 + 1] & 0xf0;
    for(nColumn = 0; nColumn < nOffset; ++nColumn)
    {
       pDestination[nColumn * 2] = ' ';
@@ -2937,14 +3046,8 @@ static BOOL ODScrnPublishConsole(void)
 {
    BYTE *pCells;
    BYTE *pDestination;
-   BYTE *pSource;
-   INT nRequestedWidth;
-   INT nRequestedHeight;
    INT nWidth;
    INT nHeight;
-   INT nRemoteHeight;
-   INT nTopRows;
-   INT nBottomRows;
    INT nRow;
    INT nColumn;
    INT nCursorColumn;
@@ -2952,55 +3055,31 @@ static BOOL ODScrnPublishConsole(void)
 
    if(!ODConsoleAvailable() || od_control.od_silent_mode)
       return(TRUE);
-   nRequestedWidth = bSessionScreenAvailable ? SessionScreen.nWidth
-      : od_control.user_screenwidth;
-   nRemoteHeight = bSessionScreenAvailable ? SessionScreen.nHeight
-      : od_control.user_screen_length;
-   nTopRows = btOutputTop > 0 ? btOutputTop - 1 : 0;
-   nBottomRows = btOutputBottom < OD_SCREEN_HEIGHT
-      ? OD_SCREEN_HEIGHT - btOutputBottom : 0;
-   nRequestedHeight = nRemoteHeight + nTopRows + nBottomRows;
-   ODConsoleSetSize(nRequestedWidth, nRequestedHeight, &nWidth, &nHeight);
+   ODConsoleSetSize(LOCAL_SCREEN_WIDTH, LOCAL_SCREEN_HEIGHT, &nWidth, &nHeight);
+   if(nWidth == nODScrnWidth && nHeight == nODScrnHeight)
+      return(ODConsoleWrite(pScrnBuffer, nWidth, nHeight,
+         btLeftBoundary + btCursorColumn, btTopBoundary + btCursorRow, bCaretOn));
    pCells = (BYTE *)malloc((size_t)nWidth * (size_t)nHeight * 2U);
    if(pCells == NULL)
       return(FALSE);
    for(nRow = 0; nRow < nHeight; ++nRow)
    {
       pDestination = pCells + (size_t)nRow * (size_t)nWidth * 2U;
-      for(nColumn = 0; nColumn < nWidth; ++nColumn)
-      {
-         pDestination[nColumn * 2] = ' ';
-         pDestination[nColumn * 2 + 1] = 0x07;
-      }
-      if(!bSessionScreenAvailable)
-      {
-         /* Local mode uses the same fixed 80x25 buffer as DOS. */
-         if(nRow < OD_SCREEN_HEIGHT)
-            ODScrnConsoleCopyPersonalityRow(pDestination, nWidth, nRow);
-      }
-      else if(nRow < nTopRows)
-         ODScrnConsoleCopyPersonalityRow(pDestination, nWidth, nRow);
-      else if(nRow < nTopRows + nRemoteHeight)
-      {
-         nColumn = nWidth < SessionScreen.nWidth
-            ? nWidth : SessionScreen.nWidth;
-         pSource = ODSessionScreenCell(0, nRow - nTopRows);
-         memcpy(pDestination, pSource, (size_t)nColumn * 2U);
-      }
+      if(nRow < LOCAL_SCREEN_HEIGHT)
+         ODScrnConsoleCopyLocalRow(pDestination, nWidth, nRow);
       else
       {
-         INT nPersonalityRow = btOutputBottom
-            + nRow - nTopRows - nRemoteHeight;
-         if(nPersonalityRow < OD_SCREEN_HEIGHT)
-            ODScrnConsoleCopyPersonalityRow(pDestination, nWidth,
-               nPersonalityRow);
+         for(nColumn = 0; nColumn < nWidth; ++nColumn)
+         {
+            pDestination[nColumn * 2] = ' ';
+            pDestination[nColumn * 2 + 1] = 0x07;
+         }
       }
    }
-   nCursorColumn = bSessionScreenAvailable
-      ? SessionScreen.nLeft + SessionScreen.nCursorColumn : btCursorColumn;
-   nCursorRow = bSessionScreenAvailable
-      ? nTopRows + SessionScreen.nTop + SessionScreen.nCursorRow
-      : btCursorRow;
+   nCursorColumn = btLeftBoundary + btCursorColumn;
+   if(nWidth > LOCAL_SCREEN_WIDTH)
+      nCursorColumn += (nWidth - LOCAL_SCREEN_WIDTH) / 2;
+   nCursorRow = btTopBoundary + btCursorRow;
    if(!ODConsoleWrite(pCells, nWidth, nHeight, nCursorColumn, nCursorRow,
       bCaretOn))
    {

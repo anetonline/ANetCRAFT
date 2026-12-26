@@ -1,5 +1,7 @@
 #include <setjmp.h>
 
+int strcmp(const char *left, const char *right);
+
 #ifdef ODPLAT_DOS32
 #define UT_PERSONALITY_CALL ODCALL
 #else
@@ -49,6 +51,7 @@
 #define UT_CUSTOM_MOCK_cfgetospeed
 #define UT_CUSTOM_MOCK_exit
 #define UT_CUSTOM_MOCK_gethostname
+#define UT_CUSTOM_MOCK_getenv
 #define UT_CUSTOM_MOCK_getpwuid
 #define UT_CUSTOM_MOCK_getuid
 #define UT_CUSTOM_MOCK_isatty
@@ -57,10 +60,28 @@
 #define UT_CUSTOM_MOCK_od_set_statusline
 #define UT_CUSTOM_MOCK_pdef_opendoors
 #define UT_CUSTOM_MOCK_strcpy
+#define UT_CUSTOM_MOCK_strcmp
 #define UT_CUSTOM_MOCK_strlen
 #define UT_CUSTOM_MOCK_tcgetattr
+#define UT_CUSTOM_MOCK_time
+#define UT_CUSTOM_MOCK_difftime
+#ifdef OD_UNIX_LOCAL_DISPLAY
+#define UT_CUSTOM_MOCK_ODUnixDisplayStartLocal
+static int ut_local_available;
+static unsigned ut_local_attempts;
+
+int utm_ODUnixDisplayStartLocal(unsigned width, unsigned height)
+{
+   UT_ASSERT_EQ_UINT(80, width);
+   UT_ASSERT_EQ_UINT(25, height);
+   ++ut_local_attempts;
+   return(ut_local_available);
+}
+#endif
 
 static int ut_port_token;
+static const char *ut_display_mode;
+static BOOL ut_silent_at_screen_init;
 static tPortHandle ut_port = (tPortHandle)&ut_port_token;
 static tODResult ut_alloc_result;
 static tODResult ut_open_result;
@@ -102,6 +123,19 @@ static const char *ut_error_text;
 static jmp_buf ut_exit_target;
 static BOOL ut_exit_expected;
 static BOOL ut_refresh_result;
+static time_t ut_now;
+
+time_t utm_time(time_t *result)
+{
+   if(result != NULL)
+      *result = ut_now;
+   return ut_now;
+}
+
+double utm_difftime(time_t later, time_t earlier)
+{
+   return (double)(later - earlier);
+}
 
 #ifdef ODPLAT_NIX
 static int ut_isatty_result;
@@ -133,6 +167,17 @@ size_t utm_strlen(const char *text)
    while(text[length] != '\0')
       ++length;
    return length;
+}
+
+int utm_strcmp(const char *left, const char *right)
+{
+   return(strcmp(left, right));
+}
+
+char *utm_getenv(const char *name)
+{
+   UT_ASSERT(strcmp(name, "OPENDOORS_LOCAL_DISPLAY") == 0);
+   return((char *)ut_display_mode);
 }
 
 char *utm_strcpy(char *destination, const char *source)
@@ -267,6 +312,7 @@ void ODCALL utm_od_kernel(void)
 
 tODResult utm_ODScrnInitialize(void)
 {
+   ut_silent_at_screen_init = od_control.od_silent_mode;
    return ut_screen_result;
 }
 
@@ -537,6 +583,12 @@ static void ut_log_callback(void)
 static void reset_part_two_fixture(void)
 {
    unsigned index;
+   ut_display_mode = NULL;
+   ut_silent_at_screen_init = FALSE;
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   ut_local_available = 0;
+   ut_local_attempts = 0;
+#endif
    memset(&od_control, 0, sizeof(od_control));
    od_control.baud = 9600;
    od_control.port = 1;
@@ -585,6 +637,13 @@ static void reset_part_two_fixture(void)
    ut_tx_size = 0;
    ut_fifo = 0;
    ut_boundary_bottom = 0;
+#if defined(ODPLAT_WIN32) || defined(ODPLAT_NIX)
+   nODScrnWidth = 80;
+   nODScrnHeight = 25;
+#endif
+#ifdef ODPLAT_WIN32
+   bODExpandedConsole = FALSE;
+#endif
    ut_session_width = 0;
    ut_session_height = 0;
    ut_error_text = NULL;
@@ -594,6 +653,13 @@ static void reset_part_two_fixture(void)
    nForcedPort = -1;
    dwForcedBPS = 1;
    nInitialRemaining = 0;
+   nNextTimeDeductTime = 0;
+   bBBSDevSession = FALSE;
+   bBBSDevDeadlineSet = FALSE;
+   nBBSDevDeadline = 0;
+   nBBSDevComMethod = kComMethodUnspecified;
+   bBBSDevOpenHandleSet = FALSE;
+   ut_now = 100;
    bPromptForUserName = FALSE;
    bSysopNameSet = FALSE;
    bTelnetSocket = FALSE;
@@ -719,6 +785,42 @@ static void preserves_configured_defaults_and_caps_session_time(void)
    UT_ASSERT(strcmp("CUSTOM.LOG", od_control.od_logfile_name) == 0);
 }
 
+static void initializes_bbsdev_time_limit(void)
+{
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   bBBSDevDeadlineSet = TRUE;
+   nBBSDevDeadline = 221;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(3, od_control.user_timelimit);
+   UT_ASSERT_EQ_INT(3, nInitialRemaining);
+   UT_ASSERT_EQ_INT((time_t)101, nNextTimeDeductTime);
+   UT_ASSERT(!(od_control.od_disable & DIS_TIMEOUT));
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   bBBSDevDeadlineSet = TRUE;
+   nBBSDevDeadline = 99;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(0, od_control.user_timelimit);
+   UT_ASSERT_EQ_INT((time_t)100, nNextTimeDeductTime);
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   bBBSDevDeadlineSet = TRUE;
+   nBBSDevDeadline = 4000000;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(32767, od_control.user_timelimit);
+   UT_ASSERT_EQ_INT((time_t)2034040, nNextTimeDeductTime);
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   od_control.od_disable = DIS_TIMEOUT | DIS_NAME_PROMPT;
+   utt_ODInitPartTwo();
+   UT_ASSERT(od_control.od_disable & DIS_TIMEOUT);
+   UT_ASSERT(od_control.od_disable & DIS_NAME_PROMPT);
+}
+
 static void exercises_maximum_time_decision_boundaries(void)
 {
    reset_part_two_fixture();
@@ -828,6 +930,45 @@ static void exercises_serial_configuration_matrix(void)
    utt_ODInitPartTwo();
    UT_ASSERT_EQ_UINT(1, ut_preferred_calls);
    UT_ASSERT_EQ_INT(kComMethodTelnetSocket, ut_preferred_method);
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   nBBSDevComMethod = kComMethodStdIO;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(1, ut_preferred_calls);
+   UT_ASSERT_EQ_INT(kComMethodStdIO, ut_preferred_method);
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   nBBSDevComMethod = kComMethodUnspecified;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(0, ut_preferred_calls);
+
+#if defined(ODPLAT_NIX) || defined(ODPLAT_WIN32)
+   reset_part_two_fixture();
+   bBBSDevOpenHandleSet = TRUE;
+   od_control.od_open_handle = 0;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(1, ut_existing_calls);
+#endif
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   nBBSDevComMethod = kComMethodUART;
+   od_control.od_com_address = -1;
+   od_control.od_com_irq = 0;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(65535, ut_address);
+   UT_ASSERT_EQ_UINT(1, ut_preferred_calls);
+   UT_ASSERT_EQ_INT(0, ut_irq);
+
+   reset_part_two_fixture();
+   bBBSDevSession = TRUE;
+   nBBSDevComMethod = kComMethodStdIO;
+   od_control.od_com_address = 1016;
+   od_control.od_com_irq = 0;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(1016, ut_address);
 
    for(index = 0; index < DIM(flows); ++index)
    {
@@ -993,6 +1134,84 @@ static void exercises_unix_local_account_and_terminal_paths(void)
 }
 #endif
 
+#ifdef OD_UNIX_LOCAL_DISPLAY
+static void a_local_viewer_owns_the_session_without_a_caller_transport(void)
+{
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = FALSE;
+   ut_local_available = 1;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(1, ut_local_attempts);
+   UT_ASSERT_EQ_UINT(0, ut_alloc_calls);
+   UT_ASSERT_EQ_INT(0, od_control.baud);
+   UT_ASSERT_EQ_INT(0, od_control.od_com_method);
+   UT_ASSERT_EQ_UINT(1, ut_apply_user_calls);
+}
+
+static void a_locked_rate_can_override_a_display_backed_local_session(void)
+{
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = FALSE;
+   od_control.od_disable = DIS_LOCAL_OVERRIDE | DIS_NAME_PROMPT;
+   dwForcedBPS = 4800;
+   ut_local_available = 1;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(0, ut_local_attempts);
+   UT_ASSERT_EQ_INT(4800, od_control.baud);
+
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = FALSE;
+   od_control.od_disable = DIS_LOCAL_OVERRIDE | DIS_NAME_PROMPT;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(1, ut_local_attempts);
+
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = FALSE;
+   od_control.od_disable = DIS_NAME_PROMPT;
+   dwForcedBPS = 4800;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(1, ut_local_attempts);
+}
+
+static void a_lingering_helper_prevents_reopening_its_terminal(void)
+{
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = FALSE;
+   ut_local_available = -1;
+   run_expecting_fatal_exit();
+   UT_ASSERT_EQ_UINT(1, ut_local_attempts);
+   UT_ASSERT_EQ_UINT(0, ut_alloc_calls);
+   UT_ASSERT_EQ_INT(ERR_GENERALFAILURE, od_control.od_error);
+}
+
+static void a_silent_local_session_skips_the_viewer(void)
+{
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_silent_mode = TRUE;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(0, ut_local_attempts);
+   UT_ASSERT_EQ_UINT(1, ut_alloc_calls);
+}
+
+static void a_stdio_caller_keeps_its_transport_when_a_viewer_is_available(void)
+{
+   reset_part_two_fixture();
+   od_control.od_silent_mode = FALSE;
+   ut_local_available = 1;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_UINT(0, ut_local_attempts);
+   UT_ASSERT_EQ_UINT(1, ut_alloc_calls);
+   UT_ASSERT_EQ_INT(9600, od_control.baud);
+   UT_ASSERT_EQ_INT(COM_STDIO, od_control.od_com_method);
+}
+#endif
+
 #ifdef ODPLAT_WIN32
 static void reset_windows_gui_fixture(void)
 {
@@ -1152,9 +1371,94 @@ static void exercises_dos_local_prompt_and_personality_paths(void)
 }
 #endif
 
+static void environment_off_disables_the_display_for_remote_and_local_sessions(void)
+{
+   reset_part_two_fixture();
+   od_control.od_silent_mode = FALSE;
+#ifdef ODPLAT_WIN32
+   ut_subsystem = kODWindowsSubsystemGUI;
+#endif
+   ut_display_mode = "off";
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(TRUE, ut_silent_at_screen_init);
+   UT_ASSERT_EQ_INT(TRUE, od_control.od_silent_mode);
+   UT_ASSERT_EQ_INT(9600, od_control.baud);
+   UT_ASSERT_EQ_UINT(1, ut_alloc_calls);
+#ifdef ODPLAT_WIN32
+   UT_ASSERT_EQ_UINT(0, ut_frame_calls);
+#endif
+
+   reset_part_two_fixture();
+   od_control.od_silent_mode = FALSE;
+   od_control.od_force_local = TRUE;
+#ifdef ODPLAT_NIX
+   od_control.baud = 1;
+#else
+   od_control.baud = 0;
+#endif
+   ut_display_mode = "off";
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(TRUE, ut_silent_at_screen_init);
+   UT_ASSERT_EQ_INT(TRUE, od_control.od_silent_mode);
+   UT_ASSERT_EQ_INT(FALSE, bPromptForUserName);
+   UT_ASSERT_EQ_INT(0, od_control.baud);
+   UT_ASSERT_EQ_UINT(0, ut_alloc_calls);
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   UT_ASSERT_EQ_UINT(0, ut_local_attempts);
+#endif
+
+#ifdef ODPLAT_NIX
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_disable = DIS_LOCAL_OVERRIDE;
+   dwForcedBPS = 4800;
+   ut_display_mode = "off";
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(TRUE, ut_silent_at_screen_init);
+   UT_ASSERT_EQ_INT(4800, od_control.baud);
+   UT_ASSERT_EQ_UINT(1, ut_alloc_calls);
+
+   reset_part_two_fixture();
+   od_control.od_force_local = TRUE;
+   od_control.od_disable = DIS_LOCAL_OVERRIDE;
+   ut_display_mode = "off";
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(TRUE, ut_silent_at_screen_init);
+   UT_ASSERT_EQ_INT(0, od_control.baud);
+   UT_ASSERT_EQ_UINT(0, ut_alloc_calls);
+#endif
+
+   reset_part_two_fixture();
+   od_control.od_silent_mode = FALSE;
+   ut_display_mode = "window";
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(FALSE, ut_silent_at_screen_init);
+}
+
+#ifdef ODPLAT_WIN32
+static void expanded_console_keeps_its_application_boundary(void)
+{
+   reset_part_two_fixture();
+   bODExpandedConsole = TRUE;
+   od_control.baud = 0;
+   od_control.user_screenwidth = 100;
+   od_control.user_screen_length = 30;
+   utt_ODInitPartTwo();
+   UT_ASSERT_EQ_INT(0, ut_boundary_bottom);
+   UT_ASSERT_EQ_INT(100, ut_session_width);
+   UT_ASSERT_EQ_INT(30, ut_session_height);
+   UT_ASSERT_EQ_INT(0, ut_personality_calls);
+   UT_ASSERT_EQ_INT(0, ut_status_calls);
+}
+#endif
+
 static const UTTestCase ut_cases[] = {
+#ifdef ODPLAT_WIN32
+   {"expanded console boundary", expanded_console_keeps_its_application_boundary},
+#endif
    {"defaults", initializes_defaults_and_a_serial_session},
    {"configured values", preserves_configured_defaults_and_caps_session_time},
+   {"BBSDEV time", initializes_bbsdev_time_limit},
    {"maximum-time boundaries", exercises_maximum_time_decision_boundaries},
    {"RIP and log callback", clears_rip_and_invokes_the_log_component},
    {"forced local and BPS", exercises_forced_local_name_and_bps_decisions},
@@ -1162,9 +1466,17 @@ static const UTTestCase ut_cases[] = {
    {"serial failures", exercises_serial_failure_results},
    {"reported methods", exercises_reported_com_methods},
    {"screen failure", rejects_local_screen_initialization_failure},
-   {"kernel and exit registration", handles_kernel_failure_and_exit_registration}
+   {"kernel and exit registration", handles_kernel_failure_and_exit_registration},
+   {"operator display off", environment_off_disables_the_display_for_remote_and_local_sessions}
 #ifdef ODPLAT_NIX
    ,{"UNIX local account", exercises_unix_local_account_and_terminal_paths}
+#endif
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   ,{"local viewer owns session", a_local_viewer_owns_the_session_without_a_caller_transport}
+   ,{"viewer still owns terminal", a_lingering_helper_prevents_reopening_its_terminal}
+   ,{"silent local session skips viewer", a_silent_local_session_skips_the_viewer}
+   ,{"forced rate override", a_locked_rate_can_override_a_display_backed_local_session}
+   ,{"stdio caller owns transport", a_stdio_caller_keeps_its_transport_when_a_viewer_is_available}
 #endif
 #ifdef ODPLAT_WIN32
    ,{"Windows frame", exercises_windows_frame_startup}

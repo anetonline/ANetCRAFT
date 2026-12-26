@@ -1,8 +1,11 @@
--= ANetCRAFT (C/OpenDoors) =-
-Mine, craft, build, and fight your
-way through 4 depth-tiered levels
-to a capstone boss -- a real
-Minecraft-style survival game for
-any ANSI BBS. Native C door.
-By StingRay of A-Net Online
-https://a-net.online
+ANETCRAFT v2.0.0 - dig, build, survive
+-----------------------------------------
+Dig for ore, craft tools, build a home,
+farm, fight what comes out at night, and
+beat the Guardian in the depths.
+REWRITTEN: HD graphics, sound & music in
+SyncTERM 2.0! 24-bit, 256 & 16 color.
+Play together: up to 8 nodes, one world
+InterBBS scores. DOOR32.SYS.
+Linux Pi Windows FreeBSD macOS
+by StingRay - A-Net Online BBS

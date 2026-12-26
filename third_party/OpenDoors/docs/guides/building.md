@@ -76,6 +76,63 @@ separate:
 Use `-Clean` when the selected build tree must be recreated. All example
 programs are self-contained apart from their OpenDoors dependency.
 
+## Unix operator display
+
+Build the optional local display with CMake 3.22 or later. The OpenDoors
+source tree includes the SyncTERM console component and CP437 font it uses.
+
+```sh
+cmake -S . -B build -DOPENDOORS_BUILD_LOCAL_DISPLAY=ON \
+  -DCMAKE_INSTALL_PREFIX=/path/to/prefix
+cmake --build build --parallel
+cmake --install build
+```
+
+The terminal, Wayland, and X11 backends run inside the door process. Quartz
+and SDL run in `opendoors-local-display` so they can use its main thread.
+For those backends, bundle the helper next to the door executable. OpenDoors
+looks there even when the door starts from another working directory or
+through a symbolic link. CMake builds the helper in `build/bin` when Quartz
+or SDL is available and installs it in `CMAKE_INSTALL_BINDIR`. For a helper
+kept elsewhere, set `OPENDOORS_LOCAL_DISPLAY_HELPER` to its absolute path.
+
+Set `OPENDOORS_LOCAL_DISPLAY=window` to open a separate window. On macOS
+this selects Quartz. On other Unix systems it tries Wayland and then X11,
+depending on the build and desktop session. The values `wayland`, `x11`,
+`quartz`, and `sdl` select a specific backend. SDL uses the SDL2 development
+headers at build time and loads the SDL2 library at runtime.
+
+For a local login, the backend provides the CP437 display and local keyboard.
+The default drawing area is 80×25. A door can request a
+[larger local text screen](terminal-screen.md#larger-local-text-screens). When no backend is selected, it uses a terminal if stdin and
+stdout are terminals, or tries a window otherwise. Select `tty` to request
+the terminal explicitly. A silent login or a login without a usable backend
+can still use the legacy stdio path.
+
+For a remote caller, OpenDoors uses the operator terminal by default when
+the caller is on a socket and stdout is a terminal. Otherwise it tries a
+separate window. The Unix operator display presents text without forwarding
+its keyboard to the caller's input queue. A door can open bitmap mode in
+an X11 or Wayland operator window and receive its input through the bitmap
+API. A stdio caller keeps its input and output streams, and a failed
+operator display leaves the caller connected. Set `OPENDOORS_LOCAL_DISPLAY=off`
+to disable the local interface on any platform for local logins and remote
+calls. For remote callers, `-SILENT` also suppresses local presentation.
+
+## Windows operator display
+
+Build with CMake 3.22 or later and `-DOPENDOORS_BUILD_LOCAL_DISPLAY=ON`.
+Set `OPENDOORS_LOCAL_DISPLAY=window` before starting a Windows console
+door to select the st_console GDI window for local text and input. If
+the window cannot start, OpenDoors falls back to the native console.
+
+Use [`od_local_bitmap_open()`](../reference/api/od_local_bitmap_open.md) to
+switch a GDI, X11, or Wayland operator window to indexed bitmap mode
+during a local login or a remote call.
+The Windows GDI backend is available in the shared and regular static
+libraries. The optional MSVC static-CRT library uses its native console
+presenter.
+
 ## DOS
 
 The DOS project is deliberately separate from the host CMake project. With

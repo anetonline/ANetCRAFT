@@ -3,46 +3,50 @@ project(anetcraft C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
 
-# OpenDoors builds its own shared+static libs and examples/tests by
-# default -- ANetCRAFT only needs the static lib linked in. Same
-# CACHE...FORCE pattern rdq3_opendoors/ANetCHESS use.
-set(OPENDOORS_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+# OpenDoors is vendored as a plain copy of github.com/RealDeuce/OpenDoors.
 set(OPENDOORS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/OpenDoors)
 
-# OpenDoors distinguishes Windows GUI vs. console executables at link
-# time (OpenDoors::Static vs. OpenDoors::StaticConsole). Without
-# StaticConsole on Windows, od_parse_cmd_line() refuses to run under a
-# console host ("requires a Windows GUI executable") -- confirmed live
-# on RDQ3/ANetCHESS via a real Wine run, not just a clean cross-compile.
-# ANetCRAFT is a plain console door on every platform, same as those two.
+# ANetCRAFT is a console door on every platform.  On Windows it must link
+# OpenDoors::StaticConsole: with plain OpenDoors::Static it links fine but
+# OpenDoors refuses to start under a console host.
 if(WIN32)
     set(OPENDOORS_LINK_TARGET OpenDoors::StaticConsole)
 else()
     set(OPENDOORS_LINK_TARGET OpenDoors::Static)
 endif()
 
-# Explicit file list, not a glob -- same reasoning as rdq3_opendoors's
-# CMakeLists.txt: a stray file can never silently get pulled in or left
-# out. Grows one entry per rewrite phase; Phase 0 is just the
-# OpenDoors-session bootstrap proving the real-time tick loop works.
-add_executable(anetcraft
-    src/main.c
-    src/door_init.c
-    src/blockdefs.c
-    src/world.c
-    src/render.c
-    src/input.c
-    src/player.c
-    src/physics.c
-    src/mining.c
-    src/ui.c
-    src/mob.c
-    src/progress.c
-    src/save.c
-    src/mp.c
-)
-target_link_libraries(anetcraft PRIVATE m)
+add_executable(anetcraft src/main.c src/items.c src/world.c src/sim.c src/view.c src/view_hd.c src/ui.c src/term.c src/caps.c src/inflate.c src/hd_data.c
+    src/files.c src/prefs.c src/share.c src/scores.c src/ibbs.c src/snd.c src/sound_data.c src/music_data.c)
+target_compile_options(anetcraft PRIVATE -Wall -Wextra)
+if(AC_TESTING)
+    target_compile_definitions(anetcraft PRIVATE AC_TESTING)
+endif()
+if(WIN32)
+    # The resource object only defines resources, so a static library would
+    # drop it; add it directly so the local window's toolbar icons appear.
+    target_sources(anetcraft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/OpenDoors/src/ODRes.rc)
+    target_link_libraries(anetcraft PRIVATE winhttp)
+else()
+    target_link_libraries(anetcraft PRIVATE m)
+endif()
 target_link_libraries(anetcraft PRIVATE ${OPENDOORS_LINK_TARGET})
+
+# The rules, played by robots without a terminal: cmake -DAC_TESTING=ON, then ctest.
+if(AC_TESTING AND NOT WIN32)
+    enable_testing()
+    foreach(t soak complete together)
+        add_executable(test-${t} tests/${t}.c src/sim.c src/world.c src/items.c src/files.c src/share.c)
+        target_compile_options(test-${t} PRIVATE -UNDEBUG)
+        target_link_libraries(test-${t} PRIVATE m)
+        file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/run-${t})
+    endforeach()
+    add_test(NAME soak COMMAND test-soak 31 30000 WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run-soak)
+    add_test(NAME complete COMMAND test-complete WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run-complete)
+    add_test(NAME together COMMAND test-together 6 10000 WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/run-together)
+endif()

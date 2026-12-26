@@ -89,6 +89,9 @@
 #include "ODVScrn.h"
 #include "ODCore.h"
 #include "ODInQue.h"
+#ifdef OD_UNIX_LOCAL_DISPLAY
+#include "ODUnixDisplay.h"
+#endif
 #ifdef ODPLAT_WIN32
 #include "ODFrame.h"
 #endif /* ODPLAT_WIN32 */
@@ -1075,7 +1078,8 @@ ODAPIDEF void ODCALL od_set_statusline(INT nSetting)
 #if defined(OD_TEXTMODE) || defined(ODPLAT_WIN32)
 
 #ifdef ODPLAT_WIN32
-   if(ODPlatGetWindowsSubsystem() != kODWindowsSubsystemConsole)
+   if(ODPlatGetWindowsSubsystem() != kODWindowsSubsystemConsole
+      || bODExpandedConsole)
    {
       od_control.od_error = ERR_UNSUPPORTED;
       OD_API_EXIT();
@@ -1849,4 +1853,15 @@ ODAPIDEF tODControl * ODCALL od_control_get(void)
    if(!ODSyncPublicCallAllowed()) return(NULL);
 
    return(&od_control);
+}
+
+ODAPIDEF BOOL ODCALL od_local_display_is_tty(void)
+{
+   if(!ODSyncPublicCallAllowed()) return(FALSE);
+
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   return(ODUnixDisplayIsTTY());
+#else
+   return(FALSE);
+#endif
 }

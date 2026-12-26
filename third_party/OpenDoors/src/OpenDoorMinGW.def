@@ -82,3 +82,10 @@ EXPORTS
    od_reserve_wait_until=od_reserve_wait_until@8 @77
    od_reserve_end=od_reserve_end@0 @78
    pdef_od_onerow=pdef_od_onerow@4 @79
+   od_get_user_id=od_get_user_id@0 @80
+   od_local_display_is_tty=od_local_display_is_tty@0 @81
+   od_local_bitmap_open=od_local_bitmap_open@8 @82
+   od_local_bitmap_present=od_local_bitmap_present@8 @83
+   od_local_bitmap_wait=od_local_bitmap_wait@12 @84
+   od_local_bitmap_close=od_local_bitmap_close@4 @85
+   od_local_bitmap_set_pointer_visible=od_local_bitmap_set_pointer_visible@8 @86

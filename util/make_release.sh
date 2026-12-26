@@ -1,49 +1,47 @@
 #!/usr/bin/env bash
+# Packages one archive per platform from the build-*/ directories (run
+# util/build_all.sh first), plus a source archive.  A platform whose build
+# directory is missing is skipped.  Usage: util/make_release.sh [version]
 set -euo pipefail
+cd "$(dirname "$0")/.."
+VER="${1:-2.0.0}"
+NAME="anetcraft_v$VER"
+REL="releases/$NAME"
+rm -rf "$REL"
+mkdir -p "$REL"
 
-# Packages one archive per platform from the shippable build-*/
-# directories. Run from the repo root after building whichever
-# targets you want packaged -- a target whose build directory doesn't
-# exist is skipped, not an error, so this also works for a partial
-# release. Adapted directly from rdq3_opendoors/util/make_release.sh.
-
-VER="${1:-anetcraft_release}"
-RELROOT="release/$VER"
-rm -rf "$RELROOT"
-mkdir -p "$RELROOT"
-
-package_platform() {
-    local platform="$1" builddir="$2" gamebin="$3" archive_ext="$4"
-    if [ ! -f "$builddir/$gamebin" ]; then
-        echo "Skipping $platform (no $builddir/$gamebin)"
-        return
-    fi
-    local pkgname="${VER}_${platform}"
-    local pkgdir="$RELROOT/$pkgname"
-    mkdir -p "$pkgdir/docs"
-
-    cp -f "$builddir/$gamebin" "$pkgdir/"
-    cp -f README.md "$pkgdir/" 2>/dev/null || true
-    cp -f docs/*.md docs/*.txt "$pkgdir/docs/" 2>/dev/null || true
-    # Per-platform FILE_ID.DIZ, same reasoning as RDQ3's own script:
-    # some BBS auto-file-tagging scanners only look at the archive's
-    # true root, not inside the packaged subfolder.
-    local diz="FILE_ID.DIZ.$platform"
-    [ -f "$diz" ] || diz="FILE_ID.DIZ"
-    cp -f "$diz" "$pkgdir/FILE_ID.DIZ" 2>/dev/null || true
-    cp -f "$diz" "$RELROOT/FILE_ID.DIZ" 2>/dev/null || true
-
-    ( cd "$RELROOT" && case "$archive_ext" in
-        tar.gz) tar -czf "$pkgname.tar.gz" "$pkgname" "FILE_ID.DIZ" ;;
-        zip) zip -qr "$pkgname.zip" "$pkgname" "FILE_ID.DIZ" ;;
-      esac )
-    echo "Packaged $RELROOT/$pkgname.$archive_ext"
+package() {
+    local platform="$1" dir="$2" bin="$3" strip="$4" ext="$5"
+    if [ ! -f "$dir/$bin" ]; then echo "skip $platform (no $dir/$bin)"; return; fi
+    local pkg="${NAME}_$platform" out="$REL/${NAME}_$platform"
+    mkdir -p "$out/docs"
+    cp "$dir/$bin" "$out/"
+    if [ "$strip" != - ] && command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
+    cp docs/*.md "$out/docs/"
+    cp README.md FILE_ID.DIZ "$out/"
+    cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
+    ( cd "$REL" && case "$ext" in
+        tar.gz) tar -czf "$pkg.tar.gz" "$pkg" ;;
+        zip)    zip -qr "$pkg.zip" "$pkg" ;;
+      esac && rm -rf "$pkg" )
+    echo "packaged $REL/$pkg.$ext"
 }
 
-package_platform "linux-x64-static" "build-static" "anetcraft"     "tar.gz"
-package_platform "linux-arm64-pi"   "build-pi"     "anetcraft"     "tar.gz"
-package_platform "win64"            "build-win"    "anetcraft.exe" "zip"
-package_platform "win32"            "build-win32"  "anetcraft.exe" "zip"
+package linux-x64-static build-static anetcraft   strip                       tar.gz
+package linux-arm64-pi   build-pi     anetcraft   aarch64-linux-gnu-strip     tar.gz
+package win64            build-win    anetcraft.exe x86_64-w64-mingw32-strip    zip
+package win32            build-win32  anetcraft.exe i686-w64-mingw32-strip      zip
+# These two are built and tested by GitHub (.github/workflows/build.yml), and
+# arrive stripped (the macOS one signed): no strip here.  See docs/BUILDING.md.
+package freebsd-x64      build-freebsd anetcraft  -                           tar.gz
+package macos            build-macos  anetcraft   -                           tar.gz
 
-rm -f "$RELROOT/FILE_ID.DIZ"
-echo "Release archives prepared under $RELROOT/"
+# source: everything needed to build, nothing generated (always under anetcraft/)
+SRC=anetcraft
+LINK="$(mktemp -d)"
+trap 'rm -rf "$LINK"' EXIT
+ln -s "$PWD" "$LINK/$SRC"
+( OUT="$PWD/$REL/${NAME}_source.zip"; cd "$LINK" && \
+  zip -qr "$OUT" "$SRC" \
+    -x "$SRC/build*" "$SRC/releases/*" "$SRC/data/*" "$SRC/hub/*" "$SRC/dev-history/*" "$SRC/from-pc/*" "*.cfg" "*/.git/*" "*/__pycache__/*" "$SRC/third_party/OpenDoors/build/*" )
+echo "packaged $REL/${NAME}_source.zip"

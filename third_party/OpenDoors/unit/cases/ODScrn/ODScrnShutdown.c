@@ -1,4 +1,14 @@
 #define UT_CUSTOM_MOCK_free
+#ifdef OD_WINDOWS_LOCAL_DISPLAY
+#define UT_CUSTOM_MOCK_ODBitmapShutdown
+static unsigned ut_bitmap_stops;
+void utm_ODBitmapShutdown(void) { ++ut_bitmap_stops; }
+#endif
+#ifdef OD_UNIX_LOCAL_DISPLAY
+#define UT_CUSTOM_MOCK_ODUnixDisplayStop
+static unsigned ut_display_stops;
+void utm_ODUnixDisplayStop(void) { ++ut_display_stops; }
+#endif
 #ifdef ODPLAT_WIN32
 #define UT_CUSTOM_MOCK_ODConsoleShutdown
 #define UT_CUSTOM_MOCK_ODMutexDestroy
@@ -17,7 +27,13 @@ void utm_free(void *memory)
 static tODWindowsSubsystem ut_subsystem;
 static unsigned ut_console_calls;
 static unsigned ut_destroy_calls;
-void utm_ODConsoleShutdown(void) { ++ut_console_calls; }
+void utm_ODConsoleShutdown(void)
+{
+#ifdef OD_WINDOWS_LOCAL_DISPLAY
+   UT_ASSERT_EQ_UINT(3, ut_bitmap_stops);
+#endif
+   ++ut_console_calls;
+}
 void utm_ODMutexDestroy(tODMutex *mutex)
 {
    ++ut_destroy_calls; UT_ASSERT(mutex == &ScreenPresentationMutex);
@@ -30,6 +46,9 @@ static void releases_both_screen_generations_when_active(void)
    static BYTE owner[2];
    static BYTE display[2];
    ut_free_calls = ut_destroy_calls = ut_console_calls = 0;
+#ifdef OD_WINDOWS_LOCAL_DISPLAY
+   ut_bitmap_stops = 0;
+#endif
    ut_subsystem = kODWindowsSubsystemGUI;
    pScrnBuffer = owner; pDisplayBuffer = display;
    bScreenPresentationActive = FALSE; bScreenDirty = TRUE;
@@ -51,6 +70,9 @@ static void releases_both_screen_generations_when_active(void)
    utt_ODScrnShutdown();
    UT_ASSERT_EQ_UINT(2, ut_free_calls);
    UT_ASSERT_EQ_UINT(1, ut_console_calls);
+#ifdef OD_WINDOWS_LOCAL_DISPLAY
+   UT_ASSERT_EQ_UINT(3, ut_bitmap_stops);
+#endif
    UT_ASSERT_EQ_UINT(0, ut_destroy_calls);
 }
 
@@ -64,7 +86,13 @@ static void releases_only_owned_screen_storage(void)
    ut_free_calls = 0; ut_freed[0] = NULL;
 #ifdef ODPLAT_NIX
    pAllocatedBufferMemory = memory; pScrnBuffer = memory;
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   ut_display_stops = 0;
+#endif
    utt_ODScrnShutdown();
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   UT_ASSERT_EQ_UINT(1, ut_display_stops);
+#endif
    UT_ASSERT_EQ_UINT(1, ut_free_calls); UT_ASSERT_EQ_PTR(memory, ut_freed[0]);
    UT_ASSERT_EQ_PTR(NULL, pAllocatedBufferMemory); UT_ASSERT_EQ_PTR(NULL, pScrnBuffer);
 #else

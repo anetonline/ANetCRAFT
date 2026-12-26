@@ -297,6 +297,74 @@ typedef char               BOOL;           /* Boolean value, at least 1 bit. */
 /* Millisecond time type. */
 typedef DWORD tODMilliSec;
 
+/* Local bitmap mode and input. */
+typedef struct ODBitmap tODBitmap;
+
+typedef enum
+{
+   OD_BITMAP_UNAVAILABLE = -2,
+   OD_BITMAP_ERROR = -1,
+   OD_BITMAP_TIMEOUT = 0,
+   OD_BITMAP_OK = 1
+} tODBitmapResult;
+
+typedef enum
+{
+   OD_BITMAP_INDEX8 = 1
+} tODBitmapPixelFormat;
+
+typedef struct
+{
+   unsigned width, height;
+   /* Set both aspect dimensions to zero for the logical raster aspect. */
+   unsigned aspect_width, aspect_height;
+   tODBitmapPixelFormat pixel_format;
+   unsigned palette_size;
+} tODBitmapMode;
+
+typedef struct
+{
+   BYTE red, green, blue;
+} tODBitmapColor;
+
+typedef struct
+{
+   const BYTE *pixels;
+   DWORD length, stride; /* Byte count and byte distance between rows. */
+   const tODBitmapColor *palette; /* One entry per color in the mode. */
+} tODBitmapFrame;
+
+typedef enum
+{
+   OD_BITMAP_CHARACTER,
+   OD_BITMAP_EXTENDED_KEY,
+   OD_BITMAP_MOUSE_MOVE,
+   OD_BITMAP_MOUSE_BUTTON,
+   OD_BITMAP_MOUSE_WHEEL,
+   OD_BITMAP_CLOSE
+} tODBitmapEventType;
+
+#define OD_BITMAP_MOUSE_LEFT   0x01
+#define OD_BITMAP_MOUSE_MIDDLE 0x02
+#define OD_BITMAP_MOUSE_RIGHT  0x04
+#define OD_BITMAP_MOUSE_X1     0x08
+#define OD_BITMAP_MOUSE_X2     0x10
+
+typedef struct
+{
+   tODBitmapEventType type;
+   union
+   {
+      BYTE key;
+      struct
+      {
+         INT32 x, y; /* Logical pixels, or -1 outside the image. */
+         INT32 wheel_x, wheel_y;
+         unsigned buttons;
+      } mouse;
+   } data;
+} tODBitmapEvent;
+
 /* Named filesystem reservation result. */
 typedef enum
 {
@@ -510,7 +578,7 @@ typedef struct
 #define RA2EXITINFO           11                    /* RA 2.00+ EXITINFO.BBS */
 #define TRIBBSSYS             12                               /* TRIBBS.SYS */
 #define DOOR32SYS             13                               /* DOOR32.SYS */
-#define BBSDEVDRP              14                              /* BBSDEV.DRP */
+#define BBSDEVDRP             14                               /* BBSDEV.DRP */
 #define NO_DOOR_FILE          100      /* No door information file was found */
 
 /* Error type (od_control.od_error). */
@@ -673,10 +741,12 @@ typedef void(ODFAR OD_PERSONALITY_PROC)(BYTE);
 #pragma option -a-
 #endif /* __TURBOC__ >= 0x295 */
 #endif /* __TURBOC__ */
-#ifdef _MSC_VER
+#if defined(ODPLAT_WIN32) || \
+   (defined(ODPLAT_DOS) && defined(_MSC_VER))
 #pragma pack(1)
-#endif /* _MSC_VER */
-#ifdef ODPLAT_DOS32
+#endif
+#if defined(ODPLAT_DOS32) || \
+   (defined(ODPLAT_DOS) && defined(__WATCOMC__))
 #pragma pack( __push, 1 )
 #endif
 
@@ -973,10 +1043,12 @@ typedef struct
 } tODControl;
 
 /* Restore original structure alignment, if possible. */
-#ifdef _MSC_VER
+#if defined(ODPLAT_WIN32) || \
+   (defined(ODPLAT_DOS) && defined(_MSC_VER))
 #pragma pack()
-#endif /* _MSC_VER */
-#ifdef ODPLAT_DOS32
+#endif
+#if defined(ODPLAT_DOS32) || \
+   (defined(ODPLAT_DOS) && defined(__WATCOMC__))
 #pragma pack( __pop )
 #endif
 
@@ -1084,8 +1156,10 @@ od_control;
  *    od_reserve_wait_until() - Waits until a session-time deadline
  *    od_reserve_end()        - Leaves the current reservation queue
  *    od_get_user_8bit()      - Reports eight-bit caller data support
+ *    od_get_user_id()        - Returns a stable caller identifier
  *    od_set_user_8bit()      - Records eight-bit caller data support
  *    od_control_get()        - Returns a pointer to the od_control structure.
+ *    od_local_display_is_tty() - Reports whether the local display uses a tty.
  */
 ODAPIDEF BOOL ODCALL   od_add_personality(const char *pszName, BYTE btOutputTop,
                           BYTE btOutputBottom,
@@ -1098,6 +1172,17 @@ ODAPIDEF void ODCALL   od_clr_line(void);
 ODAPIDEF void ODCALL   od_clr_scr(void);
 ODAPIDEF BYTE ODCALL   od_color_config(char *pszColorDesc);
 ODAPIDEF tODControl *  ODCALL od_control_get(void);
+ODAPIDEF BOOL ODCALL   od_local_display_is_tty(void);
+ODAPIDEF int ODCALL    od_local_bitmap_open(const tODBitmapMode *mode,
+                                         tODBitmap **out);
+ODAPIDEF int ODCALL    od_local_bitmap_present(tODBitmap *bitmap,
+                                            const tODBitmapFrame *frame);
+ODAPIDEF int ODCALL    od_local_bitmap_wait(tODBitmap *bitmap,
+                                         tODBitmapEvent *event,
+                                         tODMilliSec timeout);
+ODAPIDEF int ODCALL    od_local_bitmap_set_pointer_visible(
+                                         tODBitmap *bitmap, BOOL visible);
+ODAPIDEF void ODCALL   od_local_bitmap_close(tODBitmap *bitmap);
 ODAPIDEF void ODCALL   od_disp(const char *pachBuffer, INT nSize, BOOL bLocalEcho);
 ODAPIDEF void ODCALL   od_disp_emu(const char *pszToDisplay, BOOL bRemoteEcho);
 ODAPIDEF void ODCALL   od_disp_str(const char *pszToDisplay);
@@ -1114,6 +1199,7 @@ ODAPIDEF void ODCALL   od_get_cursor(INT *pnRow, INT *pnColumn);
 ODAPIDEF void ODCALL   od_get_time(DWORD *pdwSeconds,
                           WORD *pwMilliseconds);
 ODAPIDEF BOOL ODCALL   od_get_user_8bit(void);
+ODAPIDEF const char * ODCALL od_get_user_id(void);
 ODAPIDEF BOOL ODCALL   od_get_input(tODInputEvent *pInputEvent,
                           tODMilliSec TimeToWait, WORD wFlags);
 ODAPIDEF BOOL ODCALL   od_get_input_until(tODInputEvent *pInputEvent,

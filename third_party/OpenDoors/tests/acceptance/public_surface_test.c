@@ -61,11 +61,24 @@ int main(void)
    OD_TEST_CHECK(sizeof(DWORD) == 4);
    OD_TEST_CHECK(sizeof(INT32) == 4);
    OD_TEST_CHECK(sizeof(tODMilliSec) == sizeof(DWORD));
+#if defined(ODPLAT_DOS) || defined(ODPLAT_WIN32)
+   OD_TEST_CHECK(offsetof(tODControl, od_com_rx_buf) == 73);
+#endif
+   OD_TEST_CHECK(sizeof(tODBitmapColor) == 3);
+   OD_TEST_CHECK(sizeof(((tODBitmapFrame *)0)->length) == 4);
+   OD_TEST_CHECK(sizeof(((tODBitmapEvent *)0)->data.mouse.x) == 4);
+   OD_TEST_CHECK(OD_BITMAP_OK == 1 && OD_BITMAP_TIMEOUT == 0
+      && OD_BITMAP_ERROR == -1 && OD_BITMAP_UNAVAILABLE == -2);
+   OD_TEST_CHECK(OD_BITMAP_INDEX8 == 1);
+   OD_TEST_CHECK(OD_BITMAP_MOUSE_LEFT == 1 && OD_BITMAP_MOUSE_MIDDLE == 2 &&
+      OD_BITMAP_MOUSE_RIGHT == 4 && OD_BITMAP_MOUSE_X1 == 8 &&
+      OD_BITMAP_MOUSE_X2 == 16);
    OD_TEST_CHECK(OD_RESERVE_ERROR == -1);
    OD_TEST_CHECK(OD_RESERVE_PENDING == 0);
    OD_TEST_CHECK(OD_RESERVE_ACQUIRED == 1);
    OD_TEST_CHECK(OD_VERSION == 0x630);
-   OD_TEST_CHECK(DORINFO1 == 0 && DOOR32SYS == 13 && NO_DOOR_FILE == 100);
+   OD_TEST_CHECK(DORINFO1 == 0 && DOOR32SYS == 13 && BBSDEVDRP == 14 &&
+      NO_DOOR_FILE == 100);
    OD_TEST_CHECK(ERR_NONE == 0 && ERR_UNSUPPORTED == 11);
    OD_TEST_CHECK(D_BLACK == 0 && L_WHITE == 15);
    OD_TEST_CHECK(B_YELLOW == L_YELLOW && B_WHITE == L_WHITE);

@@ -169,6 +169,18 @@ struct termios sio_tio_default;				/* Initial term settings */
 #define TELNET_DONT     254
 #define TELNET_IAC      255
 
+/* A telnet CR is held to see whether CR LF or CR NUL follows.  When no
+ * further byte is waiting, deliver the CR now (many clients send a bare CR
+ * for Enter) and swallow a LF/NUL that may still arrive later. */
+#define TELNET_FLUSH_HELD_CR(pPortInfo, pbtNext)                      \
+   if((pPortInfo)->bTelnetSocket                                      \
+      && (pPortInfo)->TelnetInputState == kTelnetInputCR)             \
+   {                                                                  \
+      (pPortInfo)->TelnetInputState = kTelnetInputCRDelivered;        \
+      *(pbtNext) = '\r';                                              \
+      return(kODRCSuccess);                                           \
+   }
+
 typedef enum
 {
    kTelnetInputData,
@@ -176,7 +188,8 @@ typedef enum
    kTelnetInputNegotiation,
    kTelnetInputSubnegotiation,
    kTelnetInputSubnegotiationIAC,
-   kTelnetInputCR
+   kTelnetInputCR,
+   kTelnetInputCRDelivered
 } tTelnetInputState;
 #endif
 
@@ -1937,6 +1950,16 @@ tODResult ODComOpenFromExistingHandle(tPortHandle hPort,
    }
 #endif /* INCLUDE_SOCKET_COM */
 
+#ifdef ODPLAT_NIX
+   if(pPortInfo->Method == kComMethodStdIO)
+   {
+      pPortInfo->socket = (int)dwExistingHandle;
+      pPortInfo->bUsingClientsHandle = TRUE;
+      pPortInfo->bIsOpen = TRUE;
+      return(kODRCSuccess);
+   }
+#endif
+
 #ifdef INCLUDE_WIN32_COM
 
    /* Store handle to the Win32 handle to the serial port. */
@@ -2762,7 +2785,9 @@ tODResult ODComInbound(tPortHandle hPort, int *pnInboundWaiting)
 
 #ifdef INCLUDE_STDIO_COM
       case kComMethodStdIO:
-			if(ioctl(0,FIONREAD,pnInboundWaiting) == -1)
+			if(ioctl(pPortInfo->bUsingClientsHandle
+			   ? pPortInfo->socket : STDIN_FILENO,
+			   FIONREAD,pnInboundWaiting) == -1)
 				*pnInboundWaiting = 0;
 			break;
 #endif
@@ -2795,59 +2820,6 @@ tODResult ODComInbound(tPortHandle hPort, int *pnInboundWaiting)
  *
  *     Return: kODRCSuccess on success, or an error code on failure.
  */
-/* RDQ3 fix -- real Enter-key-does-nothing bug found via live Synchronet
- * testing, root-caused by reading this file, not guessed:
- *
- * The telnet-socket input state machine below disambiguates a bare '\r'
- * from a real "\r\n" line ending by NOT returning the '\r' yet when it
- * arrives -- it sets TelnetInputState = kTelnetInputCR and loops back
- * to read one more byte, so it can see whether that next byte is '\n'
- * (drop it, this was CRLF) or something else (replay that byte next
- * call, but still emit the '\r' now). That works correctly as long as
- * the disambiguating byte is available to read immediately.
- *
- * But every "nothing more to read right now" exit in the non-blocking
- * (bWait==FALSE) path below -- the WIN32 select() timeout, the non-
- * WIN32 poll() timeout, and the recv()-would-block case -- returns
- * kODRCNothingWaiting unconditionally, with NO check for whether
- * TelnetInputState is already kTelnetInputCR. If a client sends a bare
- * '\r' for Enter in its own packet (character-mode telnet -- SyncTERM
- * and many other real BBS clients do this; they don't send a
- * following '\n' at all), the state machine parks in kTelnetInputCR
- * and every subsequent non-blocking poll reports "nothing waiting"
- * forever, silently sitting on that already-received '\r' -- od_get_key()
- * never sees it, so pressing Enter looks like it does nothing. The
- * pending '\r' only ever gets flushed once the user's NEXT keystroke
- * arrives (kTelnetInputCR's own byte!='\n' branch, further down in
- * this same function, already handles that correctly by replaying the
- * new byte and emitting the '\r' immediately) -- which is exactly the
- * observed symptom: Enter appears to do nothing, then the very next
- * key both dismisses the stuck prompt AND shows up pre-typed in
- * whatever comes next.
- *
- * Fix: when a non-blocking poll finds nothing new to read, first check
- * whether we're already parked in kTelnetInputCR waiting to
- * disambiguate a '\r' that was already received on a PRIOR call --
- * if so, that counts as "no LF arrived in time," so flush the pending
- * '\r' now instead of reporting nothing-waiting. This does not touch
- * the genuine error (kODRCGeneralFailure) or connection-closed
- * (recv_ret==0) paths, which are real distinct conditions, not "no
- * new data yet." Confirmed via ANetCHESS's own real-Synchronet
- * DOOR32.SYS testing that ANetBBS (stdio comm method, no telnet state
- * machine at all) never hits this path, which is why the bug only
- * ever showed up over an actual Synchronet connection. */
-static BOOL ODComTelnetFlushPendingCR(tPortInfo *pPortInfo, char *pbtNext)
-{
-   if(pPortInfo->bTelnetSocket
-      && pPortInfo->TelnetInputState == kTelnetInputCR)
-   {
-      pPortInfo->TelnetInputState = kTelnetInputData;
-      *pbtNext = '\r';
-      return TRUE;
-   }
-   return FALSE;
-}
-
 extern tODMilliSec ODMaxMSToWait;
 tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
 {
@@ -3045,8 +3017,7 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
                }
                if(select_ret == 0)
                {
-                  if(ODComTelnetFlushPendingCR(pPortInfo, pbtNext))
-                     return(kODRCSuccess);
+                  TELNET_FLUSH_HELD_CR(pPortInfo, pbtNext);
                   return(kODRCNothingWaiting);
                }
 #else
@@ -3055,8 +3026,7 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
                i = poll(&pfd, 1, bWait ? -1 : wait);
                if(i == 0)
                {
-                  if(ODComTelnetFlushPendingCR(pPortInfo, pbtNext))
-                     return(kODRCSuccess);
+                  TELNET_FLUSH_HELD_CR(pPortInfo, pbtNext);
                   return(kODRCNothingWaiting);
                }
                if(i == -1 || !(pfd.revents & POLLIN))
@@ -3088,8 +3058,7 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
                   }
                   if(!bWait)
                   {
-                     if(ODComTelnetFlushPendingCR(pPortInfo, pbtNext))
-                        return(kODRCSuccess);
+                     TELNET_FLUSH_HELD_CR(pPortInfo, pbtNext);
                      return(kODRCNothingWaiting);
                   }
 #ifdef OD_THREAD_SUPPORT
@@ -3179,6 +3148,15 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
                   }
                   return(kODRCSuccess);
 
+               case kTelnetInputCRDelivered:
+                  /* the CR already went out; drop the LF/NUL of its pair */
+                  pPortInfo->TelnetInputState = kTelnetInputData;
+                  if(btReceived == '\n' || btReceived == '\0')
+                     continue;
+                  pPortInfo->bTelnetInputReplay = TRUE;
+                  pPortInfo->btTelnetInputReplay = btReceived;
+                  continue;
+
                default:
                   pPortInfo->TelnetInputState = kTelnetInputData;
                   continue;
@@ -3196,10 +3174,12 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
 			struct	timeval tv;
 			int		select_ret=-1;
 			int		recv_ret;
+			int		descriptor = pPortInfo->bUsingClientsHandle
+			   ? pPortInfo->socket : STDIN_FILENO;
 
 			while(select_ret==-1) {
 				FD_ZERO(&socket_set);
-				FD_SET(STDIN_FILENO,&socket_set);
+				FD_SET(descriptor,&socket_set);
 
 				tODMilliSec wait = ODMaxMSToWait;
 				if (wait == OD_NO_TIMEOUT || wait > 200)
@@ -3207,7 +3187,8 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
 				tv.tv_sec=0;
 				tv.tv_usec=wait * 1000;
 
-				select_ret = select(STDIN_FILENO+1, &socket_set, NULL, NULL, bWait ? NULL : &tv);
+				select_ret = select(descriptor+1, &socket_set, NULL, NULL,
+				   bWait ? NULL : &tv);
 				if (select_ret == -1) {
 					if(errno==EINTR)
 						continue;
@@ -3217,7 +3198,7 @@ tODResult ODComGetByte(tPortHandle hPort, char *pbtNext, BOOL bWait)
 					return (kODRCNothingWaiting);
 			}
 
-			recv_ret = read(STDIN_FILENO, pbtNext, 1);
+			recv_ret = read(descriptor, pbtNext, 1);
 			if(recv_ret == 1)
 				break;
 			return (kODRCGeneralFailure);
@@ -3535,15 +3516,17 @@ keep_going:
 		struct  timeval tv;
 		int             retval=-1;
 		int	loopcount=0;
+		int descriptor = pPortInfo->bUsingClientsHandle
+		   ? pPortInfo->socket : STDOUT_FILENO;
 
 		while(retval==-1 && loopcount < 10) {
 			FD_ZERO(&fdset);
-			FD_SET(STDOUT_FILENO,&fdset);
+			FD_SET(descriptor,&fdset);
 
 			tv.tv_sec=1;
 			tv.tv_usec=0;
 
-			retval=select(STDOUT_FILENO+1,NULL,&fdset,NULL,&tv);
+			retval=select(descriptor+1,NULL,&fdset,NULL,&tv);
 			if(retval!=1) {
 				if(retval==0)  {
 					retval=-1;
@@ -3559,7 +3542,9 @@ keep_going:
 	    if(retval != 1)
 		   return(kODRCGeneralFailure);
 
-	    if(fwrite(&btToSend,1,1,stdout)!=1)
+	    if((pPortInfo->bUsingClientsHandle
+	       ? write(descriptor, &btToSend, 1)
+	       : (ssize_t)fwrite(&btToSend,1,1,stdout)) != 1)
 		   return(kODRCGeneralFailure);
 		break;
 		}
@@ -4229,15 +4214,17 @@ try_again:
 			struct  timeval tv;
 			int     retval;
 			int	loopcount=0;
+			int descriptor = pPortInfo->bUsingClientsHandle
+			   ? pPortInfo->socket : STDOUT_FILENO;
 
 			while(pos<nSize) {
 				FD_ZERO(&fdset);
-				FD_SET(STDOUT_FILENO,&fdset);
+				FD_SET(descriptor,&fdset);
 
 				tv.tv_sec=1;
 				tv.tv_usec=0;
 
-				retval=select(STDOUT_FILENO+1,NULL,&fdset,NULL,&tv);
+				retval=select(descriptor+1,NULL,&fdset,NULL,&tv);
 				if(retval!=1) {
 					if(retval==0) {
 						if(++loopcount>10) {
@@ -4252,7 +4239,13 @@ try_again:
 					return(kODRCGeneralFailure);
 				}
 
-				retval=fwrite(buf+pos,1,nSize-pos,stdout);
+				retval=pPortInfo->bUsingClientsHandle
+				   ? (int)write(descriptor, buf+pos, nSize-pos)
+				   : (int)fwrite(buf+pos,1,nSize-pos,stdout);
+				if(retval <= 0) {
+               if(pConvertedBuffer != NULL) free(pConvertedBuffer);
+					return(kODRCGeneralFailure);
+            }
 				if(retval!=nSize-pos) {
 #ifdef OD_THREAD_SUPPORT
 					ODThreadSleep(1);

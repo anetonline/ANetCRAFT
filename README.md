@@ -1,98 +1,41 @@
-# ANetCRAFT Door (C / OpenDoors)
+# ANetCRAFT v2.0.0
 
-A Minecraft-style survival game playable over any ANSI BBS terminal --
-mine, craft, build, fight, and explore four depth-tiered levels down
-to a capstone boss fight. A ground-up rewrite of the original C#/.NET
-door in C against [OpenDoors](https://github.com/theweirdo/OpenDoors),
-the same library ANetBBS's RDQ3 and ANetCHESS doors use.
+**A game of digging, building and staying alive, for BBS systems** - by StingRay,
+A-Net Online BBS (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
 
-This is a **binary-only release** -- each package below contains a
-ready-to-run door executable for one platform, no compiler or build
-step required. Pick the package that matches your BBS server:
+You start in a field with empty hands. Dig into a tree, make a pickaxe, and find a
+place to spend the night. Below lie caves, ore, lava, and the hall of the Guardian.
 
-- `linux-x64-static` -- Linux x86-64 (statically linked, no
-  dependencies to install)
-- `linux-arm64-pi` -- Raspberry Pi 4+ / other ARM64 Linux
-- `win64` -- Windows x64
-- `win32` -- Windows x86 (32-bit)
+- **HD in SyncTERM 2.0**: detailed blocks and creatures, smooth scrolling and real
+  light. 24-bit and 256-color half-block displays, and 16-color ANSI for every
+  other terminal.
+- Sounds and six pieces of music (SyncTERM 2.0).
+- A new world for every player: plains, forest, desert and snow, with caves, ore,
+  water, lava, and chests to find.
+- Day and night, hunger, farming, cooking, armor, bows, beds, doors, ladders and
+  buckets. Seven kinds of creatures and 16 goals.
+- **Survival** to win, **Creative** to build.
+- **Play together**: up to eight nodes in one shared world, with talk.
+- Best survivors on your BBS, an ANSI bulletin, and optional InterBBS scores
+  through the A-Net Score Hub.
+- Only what changes is sent, and a slow line gets fewer frames, not lag.
+- Built on [OpenDoors](https://github.com/RealDeuce/OpenDoors): DOOR32.SYS and
+  every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
+  (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
+  are FreeBSD and macOS builds too.
 
-## Registering with your BBS
+## What's new in 2.0.0
 
-Standard OpenDoors door -- reads `DOOR32.SYS`, `DOOR.SYS`, or
-`DORINFO1.DEF`, whichever your BBS drops. Point the door command at
-the binary with `-D<dropfiledir>`:
+The game was written again from the ground up. The screen no longer flashes, and
+all of the above is new or works properly for the first time. Worlds from 1.0 can't
+be used.
 
-```
-/path/to/anetcraft -D%Pdoor32.sys
-```
-
-Local testing without a real BBS session: `-L`.
-
-## Starting a game
-
-Every session opens on a menu: **Continue** your last save (shown only
-if one exists, with its mode and day), **New Game -- Survival**,
-**New Game -- Creative**, **Host Multiplayer**, **Join Multiplayer**, or
-**Quit**. Starting a new game overwrites your save the next time you
-save or quit.
-
-Host starts a fresh shared survival world (the common case -- two
-people starting a game together); Join connects to whichever door
-session in the same save directory is currently hosting. Hosting from a
-continued save, or in Creative mode, isn't in the menu -- use the
-`-mp host` command-line flag below for that.
-
-## Command-line options
-
-| Flag | Purpose |
+| Document | For |
 |---|---|
-| `-D<path>` | Drop file directory (standard OpenDoors convention) |
-| `-L` | Force local mode (no dropfile needed) -- for testing |
-| `--saves <dir>` | Save directory (default: `saves`) |
-| `-seed <n>` | Fixed world seed for a new game (default: random) |
-| `-creative` | Skip the startup menu and jump straight into a brand-new Creative game (fly, instant-break, no hunger death) |
-| `-mp host` | Skip straight to hosting -- still shows the startup menu so you can Continue/New Survival/New Creative as the host, not just a fresh survival world |
-| `-mp guest` | Join a local multiplayer host (same `--saves` dir) -- skips the menu, joins the host's world directly |
+| [docs/INSTALL.md](docs/INSTALL.md) | Sysops: setting the door up on Synchronet, Mystic, ENiGMA and others |
+| [docs/PLAYING.md](docs/PLAYING.md) | Players: controls, the first day, creatures, playing together |
+| [docs/BUILDING.md](docs/BUILDING.md) | Building from source |
 
-## Controls
-
-| Key | Action |
-|---|---|
-| A / D | Move left / right |
-| W / Space | Jump (fly up in Creative) |
-| S | Crouch/swim down (fly down in Creative) |
-| Arrow keys | Move the mine/place cursor |
-| F | Mine block, or attack a mob under the cursor |
-| P | Place the selected hotbar item |
-| E | Eat the selected hotbar item (if it's food) |
-| 1-9 | Select hotbar slot |
-| I | Inventory (arrows navigate, Enter swaps into the selected hotbar slot) |
-| C | Crafting menu (arrows navigate, Enter crafts) |
-| ? | Help -- a paginated, detailed reference (Left/Right or Space to page, ? or Esc to close) |
-| Q | Quit -- asks to confirm, autosaves, then returns to the main menu (not a full exit) |
-
-## Game features
-
-- **Survival mode**: health + hunger, real death (full respawn at your
-  starting point, hp/hunger restored, no item loss) and hostile mobs
-  at night (zombie, skeleton, creeper -- creeper explodes after a
-  short fuse if you stay close).
-- **Creative mode**: fly freely, instant-break, no hunger/death.
-- **Crafting**: a table (place one first) unlocks tools, weapons, and
-  glass; four tool tiers (wood/stone/iron/diamond).
-- **Four depth-tiered levels** -- Surface, Shallow Caves, Deep Caves,
-  and The Depths -- each announced with a banner the first time you
-  reach it. Reach The Depths with a diamond pickaxe and diamond sword
-  ever crafted, and a one-time capstone Guardian encounter appears;
-  defeating it is the game's actual win condition. First-time ore
-  discoveries and mob kills are announced the same way, and are all
-  tracked in your save so they persist across sessions.
-- **Local multiplayer**: one host + one guest, real-time, sharing the
-  same world -- `-mp host` / `-mp guest` pointed at the same
-  `--saves` directory.
-- **Save/load**: autosaves periodically and on quit; per-BBS-username
-  save file.
-
-## Version
-
-ANetCRAFT Door (C/OpenDoors) v1.0 -- paired with ANetBBS and ANetSoftware
+OpenDoors is licensed under the GNU LGPL 2.1 (see
+`docs/OPENDOORS-LICENSE.txt` in each release); the full source of ANetCRAFT and
+the OpenDoors copy it was built with is in the `_source.zip` release archive.

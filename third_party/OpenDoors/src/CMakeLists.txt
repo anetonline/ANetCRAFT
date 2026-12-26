@@ -1,5 +1,6 @@
 set(OPENDOORS_SOURCES
     ODAuto.c
+    ODBitmap.c
     ODBlock.c
     ODCFile.c
     ODCmdLn.c
@@ -39,6 +40,13 @@ set(OPENDOORS_SOURCES
 )
 if(WIN32)
     list(APPEND OPENDOORS_SOURCES ODConsole.c ODFrame.c ODRes.rc)
+endif()
+
+if(OPENDOORS_BUILD_LOCAL_DISPLAY)
+    list(APPEND OPENDOORS_SOURCES ODDisplayConsole.c)
+    if(UNIX)
+        list(APPEND OPENDOORS_SOURCES ODUnixDisplay.c)
+    endif()
 endif()
 
 set(OPENDOORS_PUBLIC_HEADERS
@@ -115,6 +123,30 @@ function(opendoors_configure_library target)
         target_link_libraries(${target} PRIVATE
             ws2_32 user32 gdi32 advapi32 shell32 uuid comctl32)
     endif()
+    if(OPENDOORS_BUILD_LOCAL_DISPLAY AND NOT target STREQUAL "opendoors_static_mt")
+        target_compile_features(${target} PRIVATE c_std_11)
+        if(WIN32)
+            target_compile_definitions(${target} PRIVATE OD_WINDOWS_LOCAL_DISPLAY=1)
+        else()
+            target_compile_definitions(${target} PRIVATE OD_UNIX_LOCAL_DISPLAY=1)
+        endif()
+        target_include_directories(${target} PRIVATE ${OD_CONSOLE_INCLUDES})
+        foreach(console_target IN LISTS OD_CONSOLE_TARGETS)
+            target_sources(${target} PRIVATE "$<TARGET_OBJECTS:${console_target}>")
+        endforeach()
+        if(UNIX)
+            target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+        endif()
+        if(APPLE)
+            target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework Carbon")
+        endif()
+        if(OD_HAVE_SPAWN_CLOSEFROM)
+            target_compile_definitions(${target} PRIVATE OD_HAVE_SPAWN_CLOSEFROM=1)
+        endif()
+        if(UNIX AND NOT OPENDOORS_HAVE_SHM_OPEN)
+            target_link_libraries(${target} PRIVATE rt)
+        endif()
+    endif()
     set_target_properties(${target} PROPERTIES
         C_VISIBILITY_PRESET hidden
         POSITION_INDEPENDENT_CODE ON)
@@ -142,8 +174,11 @@ if(OPENDOORS_BUILD_STATIC)
     list(APPEND OPENDOORS_LIBRARY_TARGETS opendoors_static)
 endif()
 if(OPENDOORS_BUILD_MSVC_STATIC_MT)
+    # The vendored console objects use the regular MSVC runtime.
+    set(OPENDOORS_STATIC_MT_SOURCES ${OPENDOORS_SOURCES})
+    list(REMOVE_ITEM OPENDOORS_STATIC_MT_SOURCES ODDisplayConsole.c)
     add_library(opendoors_static_mt STATIC
-        ${OPENDOORS_SOURCES} ${OPENDOORS_PUBLIC_HEADERS}
+        ${OPENDOORS_STATIC_MT_SOURCES} ${OPENDOORS_PUBLIC_HEADERS}
         ${OPENDOORS_PRIVATE_HEADERS})
     add_library(OpenDoors::StaticMT ALIAS opendoors_static_mt)
     opendoors_configure_library(opendoors_static_mt)

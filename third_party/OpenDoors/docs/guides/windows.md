@@ -150,12 +150,11 @@ files and network protocols, write a defined byte order, and version records
 whose representation may change.
 
 The public [`tODControl`](../reference/types.md#todcontrol) layout is produced
-by [`OpenDoor.h`](../reference/api/index.md) for the selected compiler; MSVC receives explicit byte packing,
-while the header does not apply a universal packed attribute to every Windows
-compiler. Include the header rather than reproducing the layout. An application
-built with a different ABI or architecture must use the matching OpenDoors
-library, and no packing rule makes pointers or Windows handles interchangeable
-between 32-bit and 64-bit processes.
+by [`OpenDoor.h`](../reference/api/index.md), which applies byte packing on all
+Windows targets. Include the header rather than reproducing the layout. An
+application built with a different ABI or architecture must use the matching
+OpenDoors library, and no packing rule makes pointers or Windows handles
+interchangeable between 32-bit and 64-bit processes.
 
 ## Communication handles and Door32 sessions
 
@@ -194,10 +193,11 @@ systems and are not part of the supported setup.
 ## Local and remote displays
 
 The remote terminal and the local Windows display are distinct endpoints.
-OpenDoors sends door output through its terminal model, updates the virtual
-screen, and presents that state locally. The local console or window size does
-not define the remote caller's screen size. This distinction is important when
-the caller uses a larger terminal than the local display.
+OpenDoors tracks the caller's terminal in a virtual screen and copies the
+portion that fits into the local output area. During remote calls the Windows
+console displays the 80×25 operator screen, including local-only output and
+personality rows. Standalone Windows doors can request a
+[larger local text screen](terminal-screen.md#larger-local-text-screens).
 
 Block operations such as [`od_gettext()`](../reference/api/od_gettext.md),
 [`od_puttext()`](../reference/api/od_puttext.md), and

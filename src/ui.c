@@ -1,312 +1,285 @@
-#include "../include/ui.h"
-#include "../include/mining.h"
-#include "../include/anetcraft.h"
+/* ANetCRAFT -- the screens over the game.  See ui.h. */
+#include "ui.h"
+#include "sim.h"
+#include "view.h"
+#include "share.h"
+#include "snd.h"
 #include <stdio.h>
 #include <string.h>
+#define IDLE_MS (5 * 60 * 1000)
 
-#define TOTAL_SLOTS (HOTBAR_N + INV_ROWS * INV_COLS)
-
-void ac_ui_init(AcUiState *ui) {
-    ui->mode = UI_GAME;
-    ui->cursor = 0;
-    ui->help_page = 0;
-    ui->confirmed_quit = 0;
+void (*ui_idle)(void);                   /* the world going on behind a window (playing together) */
+static int ui_wait_typed(int ms)         /* the same, letters as they were typed */
+{
+    uint64_t end = term_now() + (uint64_t)ms;
+    while (term_online() && term_now() < end) {
+        int k = term_key_typed(25);
+        if (k != KEY_NONE) return k;
+        snd_poll();
+        if (ui_idle) { ui_idle(); if (G.over) return KEY_ESC; }
+    }
+    return KEY_NONE;
+}
+int ui_wait_key(int ms)
+{
+    uint64_t end = term_now() + (uint64_t)ms;
+    int alive = !G.over;
+    for (;;) {
+        int k, step = ui_idle ? 25 : 250;
+        int64_t left = (int64_t)(end - term_now());
+        if (left <= 0 || !term_online()) return KEY_NONE;
+        snd_poll();                      /* keeps the music going round */
+        if (!ui_idle) snd_idle();
+        k = term_key(left > step ? step : (int)left);
+        if (k != KEY_NONE) return k;
+        if (ui_idle) { ui_idle(); if (alive && G.over) return KEY_ESC; }      /* something got you: the window closes */
+    }
+}
+/* a line of text at the bottom of the screen; 0: thought better of it */
+int ui_line(const char *ask, char *out, int max)
+{
+    int n = 0, x = 2 + (int)strlen(ask) + 1;
+    out[0] = 0;
+    for (;;) {
+        int k;
+        scr_fill(1, 22, 80, 1, ' ', ATTR(WHITE, BLUE));
+        scr_put(2, 22, ask, ATTR(YELLOW, BLUE));
+        scr_printf(x, 22, ATTR(WHITE, BLUE), "%s_", out);
+        scr_flush();
+        k = ui_wait_typed(60000);
+        if (k == KEY_NONE || k == KEY_ESC) return 0;
+        if (k == KEY_ENTER) return n > 0;
+        if (k == KEY_BKSP) { if (n) out[--n] = 0; }
+        else if (k >= 32 && k < 127 && n < max - 1 && x + n < 78) { out[n++] = (char)k; out[n] = 0; }
+    }
+}
+static void window(int x, int y, int w, int h, const char *title)
+{
+    scr_fill(x, y, w, h, ' ', ATTR(GRAY, BLACK));
+    scr_box(x, y, w, h, ATTR(BROWN, BLACK), title);
+}
+int ui_yes(const char *title, const char *line)
+{
+    int w = (int)strlen(line) + 8, x, k;
+    if (w < 34) w = 34;
+    x = (80 - w) / 2 + 1;
+    window(x, 8, w, 7, title);
+    scr_put(x + 4, 10, line, ATTR(WHITE, BLACK));
+    scr_put(x + 4, 12, "Y yes    N no", ATTR(YELLOW, BLACK));
+    scr_flush();
+    do k = ui_wait_key(IDLE_MS); while (k != 'Y' && k != 'N' && k != KEY_ESC && k != KEY_NONE && k != KEY_ENTER);
+    return k == 'Y' || k == KEY_ENTER;
 }
 
-static const AcSlot *slot_at_const(const AcPlayer *p, int i) {
-    if (i < HOTBAR_N) return &p->hot[i];
-    i -= HOTBAR_N;
-    return &p->inv[i / INV_COLS][i % INV_COLS];
+static void slot(int x, int y, const Slot *s, int on, int held)
+{
+    int bg = on ? BLUE : BLACK;
+    scr_put(x, y, "[     ]", ATTR(on ? YELLOW : held ? LCYAN : DGRAY, bg));
+    if (!s->id) return;
+    view_icon(x + 1, y, s->id, ATTR(item_color(s->id), bg));
+    if (item_stack(s->id) > 1) scr_printf(x + 3, y, ATTR(WHITE, bg), "%d", s->n);
+}
+static int step_key(int *k)              /* W A S D as arrows */
+{
+    if (*k == 'W') *k = KEY_UP; else if (*k == 'S') *k = KEY_DOWN; else if (*k == 'A') *k = KEY_LEFT; else if (*k == 'D') *k = KEY_RIGHT;
+    return *k;
+}
+static void put_down(Slot *hand, Slot *s, int one)       /* what's in the hand onto a slot */
+{
+    int most = item_stack(hand->id), k;
+    if (s->id && s->id != hand->id) { if (!one) { Slot t = *s; *s = *hand; *hand = t; } return; }
+    k = one ? 1 : hand->n;
+    if (s->n + k > most) k = most - s->n;
+    if (k <= 0) return;
+    s->id = hand->id; s->n = (unsigned char)(s->n + k); hand->n = (unsigned char)(hand->n - k);
+    if (!hand->n) hand->id = 0;
 }
 
-static void draw_slot(int row, int col, const AcSlot *s, int selected) {
-    char label[16];
-    if (s->id == 0) snprintf(label, sizeof(label), "  .   ");
-    else snprintf(label, sizeof(label), " %c x%-2d", ac_item_char(s->id), s->count);
-    ac_doutf("\x1b[%d;%dH\x1b[0;%s%d;%dm[%s]", row, col,
-              selected ? "1;" : "", selected ? 30 : 37, selected ? 47 : 40, label);
+/* the pack, and under it a chest if one is open */
+static void grid(Chest *c, const char *title)
+{
+    int sel = G.p.sel, n = c ? SLOTS + CHEST_SLOTS : SLOTS, k, i, h = c ? 17 : 13, cx = c ? c->x : 0, cy = c ? c->y : 0, quit = 0;
+    Slot hand = { 0, 0 };
+    while (!quit) {
+        Slot *cur = sel < SLOTS ? &G.p.s[sel] : &c->s[sel - SLOTS];
+        window(5, 3, 72, h, title);
+        for (i = 0; i < n; i++) slot(7 + i % 9 * 7 + i % 9 / 9, (i < HOTBAR ? 5 : i < SLOTS ? 6 + i / 9 : 8 + i / 9), i < SLOTS ? &G.p.s[i] : &c->s[i - SLOTS], i == sel, i == G.p.sel);
+        if (c) scr_put(7, 11, "In the chest:", ATTR(DGRAY, BLACK));
+        scr_printf(7, h - 1, ATTR(WHITE, BLACK), "%s", cur->id ? item_name(cur->id) : "");
+        if (item_food(cur->id)) scr_printf(34, h - 1, ATTR(GRAY, BLACK), "food: %d", item_food(cur->id));
+        else if (item_armor(cur->id)) scr_printf(34, h - 1, ATTR(GRAY, BLACK), "stops %d%% of a blow", item_armor(cur->id));
+        else if (item_tool(cur->id, NULL)) scr_printf(34, h - 1, ATTR(GRAY, BLACK), "hits for %d", item_damage(cur->id));
+        if (hand.id) scr_printf(7, h, ATTR(YELLOW, BLACK), "Moving: %d %s", hand.n, item_name(hand.id));
+        scr_put(7, h + 1, c ? "Enter pick up/put down  Space put one  T to the other side  Esc close" : "Enter pick up/put down  Space put one  1-9 to the hotbar  Esc close", ATTR(DGRAY, BLACK));
+        scr_flush();
+        k = ui_wait_key(IDLE_MS); step_key(&k);
+        share_lock();
+        if (c && (c->x != cx || c->y != cy)) { c = NULL; quit = 1; }       /* somebody took the chest away */
+        else if (k == KEY_LEFT) sel = sel % 9 ? sel - 1 : sel + 8;
+        else if (k == KEY_RIGHT) sel = sel % 9 < 8 ? sel + 1 : sel - 8;
+        else if (k == KEY_UP) sel = (sel + n - 9) % n;
+        else if (k == KEY_DOWN) sel = (sel + 9) % n;
+        else if (k == KEY_ENTER) { if (hand.id) put_down(&hand, cur, 0); else { hand = *cur; cur->id = cur->n = 0; } }
+        else if (k == ' ' && hand.id) put_down(&hand, cur, 1);
+        else if (k == ' ' && cur->n > 1) { hand.id = cur->id; hand.n = (unsigned char)(cur->n / 2); cur->n = (unsigned char)(cur->n - hand.n); }     /* half of a pile */
+        else if (k >= '1' && k <= '9') { Slot t = G.p.s[k - '1']; G.p.s[k - '1'] = *cur; *cur = t; }
+        else if (k == 'T' && c && cur->id && !hand.id) {
+            if (sel >= SLOTS) { int left = inv_add(cur->id, cur->n); cur->n = (unsigned char)left; if (!left) cur->id = 0; }
+            else for (i = 0; i < CHEST_SLOTS && cur->id; i++) if (!c->s[i].id || c->s[i].id == cur->id) put_down(cur, &c->s[i], 0);
+        } else if (k == KEY_ESC || k == KEY_NONE || k == 'I' || k == 'E' || k == 'Q') quit = 1;
+        share_unlock();
+    }
+    share_lock();
+    if (hand.id) {                       /* back where there is room: it came from here, so there is */
+        int left = inv_add(hand.id, hand.n);
+        for (i = 0; i < CHEST_SLOTS && c && left; i++) if (!c->s[i].id) { c->s[i].id = hand.id; c->s[i].n = (unsigned char)left; left = 0; }
+    }
+    share_unlock();
 }
+void ui_pack(void) { grid(NULL, "YOUR PACK"); }
+void ui_chest(int x, int y) { Chest *c; share_lock(); c = chest_at(x, y, 1); share_unlock(); if (c) grid(c, "CHEST"); }
 
-static void draw_inventory(const AcPlayer *p, int cursor) {
-    int i;
-    ac_doutf("\x1b[2;1H\x1b[0;1;37;44m\x1b[2K Inventory -- arrows move, Enter swaps into hotbar slot %d, I/Esc closes ",
-              p->hot_sel + 1);
-    ac_doutf("\x1b[4;3H\x1b[0;1;33;40mHotbar:");
-    for (i = 0; i < HOTBAR_N; i++)
-        draw_slot(6, 3 + i * 9, slot_at_const(p, i), cursor == i);
-    ac_doutf("\x1b[8;3H\x1b[0;1;33;40mBackpack:");
-    {
-        int r, c;
-        for (r = 0; r < INV_ROWS; r++)
-            for (c = 0; c < INV_COLS; c++) {
-                int idx = HOTBAR_N + r * INV_COLS + c;
-                draw_slot(10 + r * 2, 3 + c * 9, slot_at_const(p, idx), cursor == idx);
+void ui_craft(void)
+{
+    static int at = 0;
+    int list[80], n, i, k, top = 0, pass;
+    for (;;) {
+        int table = station_near(ST_TABLE), fire = station_near(ST_FURNACE);
+        for (n = 0, pass = 0; pass < 2; pass++) for (i = 0; i < RECIPES && n < 80; i++) if (can_craft(i) == !pass) list[n++] = i;      /* what you can make comes first */
+        if (at >= n) at = n - 1;
+        if (at < top) top = at;
+        if (at > top + 12) top = at - 12;
+        window(3, 2, 76, 19, "CRAFTING");
+        for (i = top; i < n && i < top + 13; i++) {
+            const Recipe *r = &RECIPE[list[i]];
+            int y = 4 + i - top, ok = can_craft(list[i]), bg = i == at ? BLUE : BLACK, x = 36, j;
+            scr_fill(5, y, 72, 1, ' ', ATTR(GRAY, bg));
+            view_icon(5, y, r->out, ATTR(item_color(r->out), bg));
+            scr_printf(8, y, ATTR(ok ? WHITE : DGRAY, bg), r->n > 1 ? "%s x%d" : "%s", item_name(r->out), r->n);
+            scr_put(28, y, r->station == ST_TABLE ? "table" : r->station == ST_FURNACE ? "furnace" : "", ATTR(r->station == ST_NONE || station_near(r->station) ? GREEN : RED, bg));
+            for (j = 0; j < 3 && r->in[j].id; j++) {
+                char t[48];
+                int have = inv_count(r->in[j].id);
+                snprintf(t, sizeof t, "%d %s (%d)", r->in[j].n, item_name(r->in[j].id), have);
+                scr_put(x, y, t, ATTR(have >= r->in[j].n || G.p.creative ? LGREEN : ok ? GRAY : LRED, bg));
+                x += (int)strlen(t) + 2;
             }
-    }
-    {
-        const AcSlot *sel = slot_at_const(p, cursor);
-        ac_doutf("\x1b[18;3H\x1b[0;37;40m\x1b[2KSelected: %s",
-                  sel->id ? ac_item_name(sel->id) : "(empty)");
-    }
-    for (i = 19; i <= 21; i++) ac_doutf("\x1b[%d;1H\x1b[2K", i);
-}
-
-static void draw_crafting(const AcPlayer *p, const AcWorld *w, int cursor) {
-    int near_bench = ac_near_bench(w, ac_player_bx(p), ac_player_by(p));
-    int i;
-    ac_doutf("\x1b[2;1H\x1b[0;1;37;44m\x1b[2K Crafting -- arrows select, Enter crafts, C/Esc closes %s",
-              near_bench ? " (near a crafting table)" : "");
-    for (i = 0; i < AC_NUM_RECIPES && i < 18; i++) {
-        const AcRecipe *r = &AC_RECIPES[i];
-        char ingr[48];
-        int n = 0, k;
-        ingr[0] = 0;
-        for (k = 0; k < r->n_ingr; k++) {
-            char part[24];
-            int have = ac_player_count(p, r->ingr[k].id);
-            snprintf(part, sizeof(part), "%s%s x%d(%d)", k ? ", " : "",
-                      ac_item_name(r->ingr[k].id), r->ingr[k].need, have);
-            n += snprintf(ingr + n, sizeof(ingr) - (size_t)n, "%s", part);
-            if (n >= (int)sizeof(ingr)) break;
         }
-        ac_doutf("\x1b[%d;3H\x1b[0;%s%d;%dm\x1b[2K%c %-16s x%-2d needs %-38s%s",
-                  4 + i, i == cursor ? "1;" : "", i == cursor ? 30 : 37,
-                  i == cursor ? 47 : 40, i == cursor ? '>' : ' ',
-                  ac_item_name(r->result), r->count, ingr,
-                  r->bench ? " [bench]" : "");
+        scr_printf(5, 18, ATTR(YELLOW, BLACK), "%-70.70s", g_msg_t > 0 ? g_msg : !table && !fire ? "Place a crafting table, and stand near it, to make tools." : "");
+        scr_put(5, 19, "Up / Down choose   Enter make it   X make as many as you can   Esc close", ATTR(DGRAY, BLACK));
+        scr_flush();
+        k = ui_wait_key(IDLE_MS); step_key(&k);
+        g_msg_t = 0;
+        if (k == KEY_UP) at = (at + n - 1) % n;
+        else if (k == KEY_DOWN) at = (at + 1) % n;
+        else if (k == KEY_LEFT) at = at > 12 ? at - 12 : 0;
+        else if (k == KEY_RIGHT) at = at + 12 < n ? at + 12 : n - 1;
+        else if (k == KEY_ENTER || k == ' ' || k == 'X') {
+            int r = list[at], times = 0;
+            if (!can_craft(r)) { say(station_near(RECIPE[r].station) ? "You don't have what that takes (shown in red)." : RECIPE[r].station == ST_TABLE ? "That takes a crafting table nearby." : "That takes a furnace nearby."); continue; }
+            share_lock();
+            while (craft(r) && k == 'X' && ++times < 64 && !G.p.creative) ;
+            share_unlock();
+            for (pass = 0, n = 0; pass < 2; pass++) for (i = 0; i < RECIPES; i++) if (can_craft(i) == !pass) { if (i == r) at = n; n++; }       /* stay on it */
+        } else if (k == KEY_ESC || k == KEY_NONE || k == 'C' || k == 'E' || k == 'Q') return;
     }
 }
 
-/* Real gap reported live (2026-09-25, same day/ask as the ANetBBS
- * built-in game's own in-game help): the old help was five terse
- * lines covering only the basic controls -- nothing about survival,
- * mobs, tools, the level/Guardian progression, or multiplayer, even
- * though every one of those is a real, shipped system. Paginated to
- * fit the viewport (rows 2-21, VIEW_H=20) with real headroom: title
- * (row 2) + page indicator (row 3) + separator (row 4) leaves 16
- * content rows, and AC_HELP_PAGE_LINE_BUDGET below is enforced by
- * anetcraft_help_page_sizing_test.py rather than trusted by eye --
- * the same discipline the ANetBBS side's HELP_PAGES used. */
-#define AC_HELP_PAGE_LINE_BUDGET 16
-typedef struct {
-    const char *title;
-    const char *lines[AC_HELP_PAGE_LINE_BUDGET];
-    int n_lines;
-} AcHelpPage;
-
-static const AcHelpPage AC_HELP_PAGES[] = {
-    { "CONTROLS", {
-        "A / D          Move left / right",
-        "W / Space      Jump",
-        "S              Crouch / swim down",
-        "Arrow keys     Move the mining/placing cursor",
-        "F              Mine a block, or attack a mob under the cursor",
-        "P              Place your held item",
-        "E              Eat your held item (if it's food)",
-        "1-9            Select a hotbar slot",
-        "I              Open/close your inventory",
-        "C              Open/close the crafting menu",
-        "?              Open/close this help -- Left/Right or Space to page",
-        "Q              Quit -- asks to confirm, then returns to the main menu",
-    }, 12 },
-    { "SURVIVAL, HEALTH & DEATH", {
-        "Survival mode: you start with nothing and must gather, craft, and",
-        "fight your way up through better tools and gear.",
-        "",
-        "Health drops from mob attacks and starvation, and regenerates",
-        "slowly over time.",
-        "",
-        "Hunger drains slowly as you play. Once empty, it starts costing",
-        "you health instead -- eat food to refill it.",
-        "",
-        "If your health reaches zero, you respawn at your starting point",
-        "with full health and hunger, keeping everything you're carrying",
-        "-- death costs you a trip back, not your items.",
-        "",
-        "Creative mode: unlimited materials, free flight, instant block",
-        "breaking, no hunger or death.",
-    }, 15 },
-    { "MINING, TOOLS & CRAFTING", {
-        "Hold F over a block within reach to mine it. Different tools",
-        "mine different materials much faster -- the right tool for the",
-        "block matters.",
-        "",
-        "Tool tiers, weakest to strongest: Wood -> Stone -> Iron ->",
-        "Diamond. Each tier mines faster and, as a weapon, hits harder.",
-        "",
-        "Crafting Tables (place one, then stand near it) unlock tools",
-        "and weapons. A few basics (planks, sticks, torches) can be",
-        "crafted anywhere, no table needed.",
-        "",
-        "Ore reveals itself as you dig deeper: coal near the surface,",
-        "iron a bit deeper, gold deeper still, and diamond deepest of",
-        "all.",
-    }, 13 },
-    { "MOBS & COMBAT", {
-        "Passive:",
-        "  Cow          Wanders peacefully, drops meat when defeated.",
-        "",
-        "Hostile (mostly at night and underground):",
-        "  Zombie       Chases and attacks on contact.",
-        "  Skeleton     Keeps its distance, drops bones.",
-        "  Creeper      Arms a fuse if you stay close, then explodes --",
-        "               damages you and clears nearby blocks. Back off!",
-        "",
-        "The capstone encounter:",
-        "  Guardian     A one-time, much tougher fight that appears once",
-        "               you reach The Depths with a diamond pickaxe and",
-        "               sword ever crafted. Defeating it is the game's",
-        "               win condition.",
-    }, 14 },
-    { "LEVELS & THE GUARDIAN", {
-        "ANetCRAFT's world is organized into four depth-tiered levels.",
-        "A banner announces the first time you reach each one:",
-        "",
-        "  1. Surface        Gather wood, craft your first tools,",
-        "                     survive your first night.",
-        "  2. Shallow Caves   Coal and iron ore, real hostile-mob",
-        "                     pressure.",
-        "  3. Deep Caves      Gold and diamond ore, tougher mobs.",
-        "  4. The Depths      The deepest, most dangerous layer.",
-        "",
-        "Reach The Depths with a diamond pickaxe and diamond sword ever",
-        "crafted, and the Guardian appears nearby. Defeat it, and",
-        "you've conquered ANetCRAFT -- or keep building; there's no",
-        "wrong way to play.",
-    }, 13 },
-    { "MULTIPLAYER", {
-        "Two players can share one world in real time from the main",
-        "menu:",
-        "",
-        "  H  Host Multiplayer   Starts a fresh shared survival world.",
-        "  J  Join Multiplayer   Connects to whoever's currently",
-        "                         hosting (same save directory).",
-        "",
-        "The host runs the actual simulation; the guest sees and acts",
-        "in the same live world, rendered in a different color.",
-        "",
-        "Hosting from a continued save, or in Creative mode, is",
-        "available via the -mp host command-line flag instead of the",
-        "menu.",
-    }, 12 },
+static const char *const HELP[][17] = {
+  { "CONTROLS",
+    "A D          walk (tap for one step, hold to keep going)",
+    "W or Space   jump, swim up, climb a ladder",
+    "S            down a ladder, dive",
+    "Arrow keys   move the [ ] cursor: that's where you dig and build",
+    "F            dig, or hit what's in front of you (hold it down)",
+    "P            place what's in your hand, pour, hoe, or plant seeds",
+    "E            use: open a chest or door, sleep, eat, put on armor",
+    "1 - 9        choose what's in your hand",
+    "I  C         your pack, and crafting",
+    "T            talk, when you play together",
+    "V  M  N      the next display; music and sound on or off",
+    "G            your goals and score",
+    "Q            save, and back to the menu", "",
+    "In a hole? Jump and place a block under your feet.", 0 },
+  { "THE FIRST DAY",
+    "1. Dig into a tree (F). Logs make planks, planks make sticks.",
+    "2. Make a crafting table, place it (P), and stay near it.",
+    "3. Make a wood pickaxe. Stone gives cobblestone: better tools.",
+    "4. Coal and sticks make torches. Monsters appear in the dark, and",
+    "   torchlight keeps them away.",
+    "5. A furnace turns iron ore into iron, sand into glass, and cooks.",
+    "6. Three wool and three planks make a bed: sleep through the night,",
+    "   and wake there if you die.", "",
+    "A better pickaxe is not only quicker: iron takes stone, gold and",
+    "diamond take iron, and obsidian takes diamond.", "",
+    "Health comes back by itself while you're well fed.", 0 },
+  { "CREATURES",
+    "Cows, sheep   meat, and wool from sheep.", "",
+    "Zombie        slow and stubborn. Sunlight burns it.",
+    "Skeleton      shoots arrows. Get behind a wall, or get close.",
+    "Creeper       hisses and flashes, then explodes. Back off!",
+    "Spider        quick, jumps, and climbs walls.", "",
+    "Nights are dangerous on the surface. Dark caves always are.", "",
+    "Deep below, past the lava, lies the Guardian's hall. It wakes when",
+    "you walk in. Bring diamond, armor, food and a bow. Beat it, and you",
+    "have won ANetCRAFT - and can go on building for as long as you like.", 0 },
+  { "TOGETHER",
+    "Playing together puts you in the one world this BBS shares. Whoever",
+    "is on another node at the same time is in it with you, up to eight.", "",
+    "What you build stays. Your pack is your own, but chests are open to",
+    "all, so mind where you leave your diamonds.", "",
+    "T             says something to everyone in the world",
+    "Sleeping      brings the morning once everybody sleeps",
+    "The Guardian  counts for everyone who stood there when it fell. It",
+    "              rises again a day later.", "",
+    "You can't hurt each other, but time doesn't stop while you look into",
+    "your pack.", 0 },
 };
-#define AC_NUM_HELP_PAGES ((int)(sizeof(AC_HELP_PAGES) / sizeof(AC_HELP_PAGES[0])))
-
-static void draw_help(int page) {
-    const AcHelpPage *hp;
-    int i;
-    if (page < 0) page = 0;
-    if (page >= AC_NUM_HELP_PAGES) page = AC_NUM_HELP_PAGES - 1;
-    hp = &AC_HELP_PAGES[page];
-
-    ac_doutf("\x1b[2;1H\x1b[0;1;37;44m\x1b[2K Help -- %s", hp->title);
-    ac_doutf("\x1b[3;3H\x1b[0;1;30;40m\x1b[2KPage %d/%d -- Left/Right or Space to page, ? or Esc to close",
-              page + 1, AC_NUM_HELP_PAGES);
-    ac_doutf("\x1b[4;3H\x1b[0;1;30;40m\x1b[2K--------------------------------------------------------------------");
-    for (i = 0; i < hp->n_lines; i++)
-        ac_doutf("\x1b[%d;3H\x1b[0;37;40m\x1b[2K%s", 5 + i, hp->lines[i]);
-    for (i = 5 + hp->n_lines; i <= 21; i++)
-        ac_doutf("\x1b[%d;1H\x1b[2K", i);
-}
-
-static void draw_confirm_quit(void) {
-    ac_doutf("\x1b[2;1H\x1b[0;1;37;41m\x1b[2K Quit to the main menu?");
-    ac_doutf("\x1b[4;3H\x1b[0;37;40m\x1b[2KYour progress will be saved.");
-    ac_doutf("\x1b[6;3H\x1b[0;1;32mY\x1b[0;37mes    \x1b[0;1;31mN\x1b[0;37mo\x1b[0m");
-    {
-        int r;
-        for (r = 7; r <= 21; r++) ac_doutf("\x1b[%d;1H\x1b[2K", r);
+void ui_help(void)
+{
+    int page = 0, k, i, pages = sizeof HELP / sizeof HELP[0];
+    for (;;) {
+        window(4, 2, 74, 19, HELP[page][0]);
+        for (i = 1; i < 17 && HELP[page][i]; i++) scr_put(7, 3 + i, HELP[page][i], ATTR(GRAY, BLACK));
+        scr_printf(7, 19, ATTR(DGRAY, BLACK), "Page %d of %d    Left / Right: more    any other key: back", page + 1, pages);
+        scr_flush();
+        k = ui_wait_key(IDLE_MS); step_key(&k);
+        if (k == KEY_RIGHT || k == ' ') page = (page + 1) % pages;
+        else if (k == KEY_LEFT) page = (page + pages - 1) % pages;
+        else return;
     }
 }
 
-void ac_ui_draw(const AcUiState *ui, const AcPlayer *p, const AcWorld *w) {
-    switch (ui->mode) {
-        case UI_INVENTORY:    draw_inventory(p, ui->cursor); break;
-        case UI_CRAFTING:     draw_crafting(p, w, ui->cursor); break;
-        case UI_HELP:          draw_help(ui->help_page); break;
-        case UI_CONFIRM_QUIT:  draw_confirm_quit(); break;
-        case UI_GAME: default: break;
+void ui_goals(void)
+{
+    int i, n = 0;
+    window(4, 2, 74, 19, "GOALS");
+    for (i = 0; i < DONE_COUNT; i++) {
+        int got = (G.done >> i & 1) != 0, x = 7 + i / 8 * 36, y = 4 + i % 8;
+        n += got;
+        scr_putc(x, y, got ? 0xFB : 0xFA, ATTR(got ? LGREEN : DGRAY, BLACK));
+        scr_printf(x + 2, y, ATTR(got ? WHITE : GRAY, BLACK), "%-24s", DONE_NAME[i]);
+        scr_printf(x + 27, y, ATTR(got ? YELLOW : DGRAY, BLACK), "%5d", DONE_POINTS[i]);
     }
+    scr_printf(7, 14, ATTR(WHITE, BLACK), "Reached %d of %d    Day %d    Monsters beaten %d    Deaths %d", n, DONE_COUNT, G.p.played / DAY_TICKS + 1, G.kills, G.deaths);
+    scr_printf(7, 16, ATTR(YELLOW, BLACK), "Score %d", score());
+    scr_put(20, 16, "(10 for each monster, 50 for each day, and the goals)", ATTR(DGRAY, BLACK));
+    scr_put(7, 19, "Any key: back", ATTR(DGRAY, BLACK));
+    scr_flush();
+    ui_wait_key(IDLE_MS);
 }
 
-static char g_ui_msg[80];
-
-const char *ac_ui_handle_key(AcUiState *ui, AcPlayer *p, const AcWorld *w, AcKeyEvent ev) {
-    g_ui_msg[0] = 0;
-
-    if (ui->mode == UI_INVENTORY) {
-        if (ev.kind == AC_KEY_LEFT && ui->cursor % 9 > 0) ui->cursor--;
-        else if (ev.kind == AC_KEY_RIGHT && ui->cursor % 9 < 8) ui->cursor++;
-        else if (ev.kind == AC_KEY_UP && ui->cursor >= 9) ui->cursor -= 9;
-        else if (ev.kind == AC_KEY_DOWN && ui->cursor + 9 < TOTAL_SLOTS) ui->cursor += 9;
-        else if (ev.kind == AC_KEY_ENTER) {
-            AcSlot tmp = p->hot[p->hot_sel];
-            AcSlot *cur = (ui->cursor < HOTBAR_N) ? &p->hot[ui->cursor]
-                        : &p->inv[(ui->cursor - HOTBAR_N) / INV_COLS][(ui->cursor - HOTBAR_N) % INV_COLS];
-            p->hot[p->hot_sel] = *cur;
-            *cur = tmp;
-            snprintf(g_ui_msg, sizeof(g_ui_msg), "Swapped.");
-        } else if (ev.kind == AC_KEY_CHAR && (ev.ch == 'i' || ev.ch == 'I')) {
-            ui->mode = UI_GAME;
-        } else if (ev.kind == AC_KEY_ESCAPE) {
-            ui->mode = UI_GAME;
-        }
-        return g_ui_msg[0] ? g_ui_msg : NULL;
-    }
-
-    if (ui->mode == UI_CRAFTING) {
-        if (ev.kind == AC_KEY_UP && ui->cursor > 0) ui->cursor--;
-        else if (ev.kind == AC_KEY_DOWN && ui->cursor < AC_NUM_RECIPES - 1) ui->cursor++;
-        else if (ev.kind == AC_KEY_ENTER) {
-            int overflow = 0;
-            if (ac_craft(p, w, ui->cursor, &overflow)) {
-                if (overflow)
-                    snprintf(g_ui_msg, sizeof(g_ui_msg), "Crafted, but %d overflowed and was lost!", overflow);
-                else
-                    snprintf(g_ui_msg, sizeof(g_ui_msg), "Crafted %s.", ac_item_name(AC_RECIPES[ui->cursor].result));
-            } else {
-                snprintf(g_ui_msg, sizeof(g_ui_msg), "Can't craft that (missing materials or no bench nearby).");
-            }
-        } else if (ev.kind == AC_KEY_CHAR && (ev.ch == 'c' || ev.ch == 'C')) {
-            ui->mode = UI_GAME;
-        } else if (ev.kind == AC_KEY_ESCAPE) {
-            ui->mode = UI_GAME;
-        }
-        return g_ui_msg[0] ? g_ui_msg : NULL;
-    }
-
-    if (ui->mode == UI_HELP) {
-        if (ev.kind == AC_KEY_LEFT) {
-            if (ui->help_page > 0) ui->help_page--;
-        } else if (ev.kind == AC_KEY_RIGHT) {
-            if (ui->help_page < AC_NUM_HELP_PAGES - 1) ui->help_page++;
-        } else if (ev.kind == AC_KEY_CHAR && ev.ch == ' ') {
-            if (ui->help_page < AC_NUM_HELP_PAGES - 1) ui->help_page++;
-        } else if (ev.kind == AC_KEY_CHAR && ev.ch == '?') {
-            ui->mode = UI_GAME;
-        } else if (ev.kind == AC_KEY_ESCAPE) {
-            ui->mode = UI_GAME;
-        }
-        return NULL;
-    }
-
-    /* Real gap reported live (2026-09-25): Q used to quit instantly and
-       unconditionally -- a single mistyped key (reported case: meaning
-       to hit W) silently ended the whole session with no chance to
-       change your mind. main() now routes Q into this mode instead of
-       quitting directly; only Y sets confirmed_quit, which main()'s own
-       loop turns into an actual (still autosaving) quit -- back to the
-       main menu, not a full door exit, per that same report. */
-    if (ui->mode == UI_CONFIRM_QUIT) {
-        if (ev.kind == AC_KEY_CHAR && (ev.ch == 'y' || ev.ch == 'Y')) {
-            ui->confirmed_quit = 1;
-        } else if (ev.kind == AC_KEY_CHAR && (ev.ch == 'n' || ev.ch == 'N')) {
-            ui->mode = UI_GAME;
-        } else if (ev.kind == AC_KEY_ESCAPE) {
-            ui->mode = UI_GAME;
-        }
-        return NULL;
-    }
-
-    return NULL;
+void ui_victory(void)
+{
+    uint64_t quiet = term_now() + 1500;
+    window(10, 4, 62, 15, "VICTORY");
+    scr_put(24, 6, "THE GUARDIAN HAS FALLEN!", ATTR(LMAGENTA, BLACK));
+    scr_put(14, 8, "The hall below the lava is still. You came to this world", ATTR(WHITE, BLACK));
+    scr_put(14, 9, "with empty hands, and now its heart is yours.", ATTR(WHITE, BLACK));
+    scr_printf(14, 11, ATTR(GRAY, BLACK), "It took you %d day%s and %d death%s.", G.p.played / DAY_TICKS + 1, G.p.played < DAY_TICKS ? "" : "s", G.deaths, G.deaths == 1 ? "" : "s");
+    scr_printf(14, 12, ATTR(GRAY, BLACK), "You beat %d monsters.", G.kills);
+    scr_printf(14, 14, ATTR(YELLOW, BLACK), "Score %d", score());
+    scr_put(14, 16, "The world is still yours to build in.   Enter: go on", ATTR(LGREEN, BLACK));
+    scr_flush();
+    while (term_online()) { int k = ui_wait_key(IDLE_MS); if (k == KEY_NONE || (term_now() > quiet && (k == KEY_ENTER || k == KEY_ESC))) return; }
 }

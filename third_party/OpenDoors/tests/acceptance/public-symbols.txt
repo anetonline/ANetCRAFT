@@ -25,6 +25,7 @@ od_get_input_until
 od_get_key
 od_get_time
 od_get_user_8bit
+od_get_user_id
 od_gettext
 od_hotkey_menu
 od_init
@@ -32,6 +33,12 @@ od_input_str
 od_kernel
 od_key_pending
 od_list_files
+od_local_bitmap_close
+od_local_bitmap_open
+od_local_bitmap_present
+od_local_bitmap_set_pointer_visible
+od_local_bitmap_wait
+od_local_display_is_tty
 od_log_open
 od_log_write
 od_multiline_edit

@@ -89,6 +89,27 @@ static void dirties_only_a_changed_windows_caret_state(void)
 #endif
 
 #if defined(ODPLAT_DOS) || defined(ODPLAT_DOS32)
+static void leaves_the_physical_caret_alone_in_silent_mode(void)
+{
+   od_control.od_silent_mode = TRUE;
+   btDisplayPage = 0;
+   bCaretPresentationChange = FALSE;
+   bRequestedCaretOn = FALSE;
+   bCaretOn = FALSE;
+   ut_update_calls = 0;
+#if defined(ODPLAT_DOS32) || defined(__WATCOMC__)
+   ut_int_calls = 0;
+#endif
+   utt_ODScrnEnableCaret(TRUE);
+   UT_ASSERT_EQ_INT(TRUE, bRequestedCaretOn);
+   UT_ASSERT_EQ_INT(FALSE, bCaretOn);
+   UT_ASSERT_EQ_UINT(0, ut_update_calls);
+#if defined(ODPLAT_DOS32) || defined(__WATCOMC__)
+   UT_ASSERT_EQ_UINT(0, ut_int_calls);
+#endif
+   od_control.od_silent_mode = FALSE;
+}
+
 static void returns_without_bios_work_when_the_state_already_matches(void)
 {
    bCaretPresentationChange = FALSE; bRequestedCaretOn = FALSE;
@@ -124,12 +145,30 @@ static void enables_and_disables_the_bios_caret(void)
 }
 #endif
 
+#ifdef OD_UNIX_LOCAL_DISPLAY
+static void tracks_caret_visibility_for_the_unix_renderer(void)
+{
+   bCaretOn = FALSE;
+   bCaretPresentationChange = FALSE;
+   utt_ODScrnEnableCaret(TRUE);
+   UT_ASSERT_EQ_INT(TRUE, bCaretOn);
+   bCaretPresentationChange = TRUE;
+   utt_ODScrnEnableCaret(FALSE);
+   UT_ASSERT_EQ_INT(FALSE, bCaretOn);
+   UT_ASSERT_EQ_INT(TRUE, bRequestedCaretOn);
+}
+#endif
+
 static const UTTestCase ut_cases[] = {
+#ifdef OD_UNIX_LOCAL_DISPLAY
+   {"unix caret", tracks_caret_visibility_for_the_unix_renderer},
+#endif
    {"requested state", updates_the_requested_state_only_outside_presentation_changes},
 #ifdef ODPLAT_WIN32
    {"windows state", dirties_only_a_changed_windows_caret_state},
 #endif
 #if defined(ODPLAT_DOS) || defined(ODPLAT_DOS32)
+   {"silent BIOS caret", leaves_the_physical_caret_alone_in_silent_mode},
    {"unchanged state", returns_without_bios_work_when_the_state_already_matches},
    {"bios caret", enables_and_disables_the_bios_caret}
 #endif

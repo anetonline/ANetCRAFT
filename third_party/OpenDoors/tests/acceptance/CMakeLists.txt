@@ -60,6 +60,10 @@ if(WIN32)
     set_target_properties(opendoors_acceptance_windows_screen PROPERTIES
         WIN32_EXECUTABLE TRUE)
     target_link_libraries(opendoors_acceptance_windows_screen PRIVATE ws2_32)
+    add_test(NAME acceptance.windows_screen_wide
+        COMMAND opendoors_acceptance_windows_screen wide)
+    set_tests_properties(acceptance.windows_screen_wide PROPERTIES TIMEOUT 20)
+    opendoors_acceptance_library_path(acceptance.windows_screen_wide)
     opendoors_acceptance_test(windows_thread_handoff
         windows_thread_handoff_test.c)
     set_target_properties(opendoors_acceptance_windows_thread_handoff
@@ -121,7 +125,24 @@ if(WIN32)
                 ${_opendoors_windows_launcher}
                 --marker "OPENDOORS_WINDOWS_CONSOLE_ACCEPTANCE_OK"
                 "$<TARGET_FILE:opendoors_acceptance_windows_console>")
-        set_tests_properties(acceptance.windows_console PROPERTIES TIMEOUT 20)
+        add_test(NAME acceptance.windows_console_wide
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/expect_success.py"
+                ${_opendoors_windows_launcher}
+                --marker "OPENDOORS_WINDOWS_CONSOLE_ACCEPTANCE_OK"
+                "$<TARGET_FILE:opendoors_acceptance_windows_console>" wide)
+        if(OPENDOORS_BUILD_LOCAL_DISPLAY AND NOT OPENDOORS_VARIANT STREQUAL "StaticMT")
+            add_test(NAME acceptance.windows_console_wide_window
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/expect_success.py"
+                    ${_opendoors_windows_launcher}
+                    --marker "OPENDOORS_WINDOWS_CONSOLE_ACCEPTANCE_OK"
+                    "$<TARGET_FILE:opendoors_acceptance_windows_console>" wide-window)
+            set_tests_properties(acceptance.windows_console_wide_window PROPERTIES
+                TIMEOUT 20 ENVIRONMENT "OPENDOORS_LOCAL_DISPLAY=window")
+        endif()
+        set_tests_properties(acceptance.windows_console
+            acceptance.windows_console_wide PROPERTIES TIMEOUT 20)
     endif()
 
     if(TARGET OpenDoors::SharedConsole)
@@ -230,4 +251,32 @@ if(OPENDOORS_ACCEPTANCE_EXTENDED)
         opendoors_acceptance_library_path(
             "acceptance.transport.${_opendoors_scenario}")
     endforeach()
+endif()
+
+if(OPENDOORS_BUILD_LOCAL_DISPLAY AND UNIX)
+    add_executable(opendoors_acceptance_local_display_door unix_local_display_door.c)
+    target_link_libraries(opendoors_acceptance_local_display_door
+        PRIVATE "${OPENDOORS_ACCEPTANCE_LIBRARY}")
+    add_test(NAME acceptance.unix_local_display
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/unix_local_display.py"
+            "$<TARGET_FILE:opendoors_acceptance_local_display_door>")
+    set_tests_properties(acceptance.unix_local_display PROPERTIES TIMEOUT 30)
+endif()
+
+if(OPENDOORS_BUILD_LOCAL_DISPLAY)
+    opendoors_acceptance_test(local_bitmap local_bitmap_test.c)
+    add_test(NAME acceptance.local_bitmap_remote
+        COMMAND opendoors_acceptance_local_bitmap remote)
+    opendoors_acceptance_library_path(acceptance.local_bitmap_remote)
+    set(bitmap_tests acceptance.local_bitmap acceptance.local_bitmap_remote)
+    set_tests_properties(${bitmap_tests} PROPERTIES
+        TIMEOUT 20 SKIP_RETURN_CODE 77 LABELS "acceptance-extended")
+    if(WIN32)
+        target_link_libraries(opendoors_acceptance_local_bitmap PRIVATE user32 gdi32 ws2_32)
+        set_tests_properties(${bitmap_tests} PROPERTIES
+            ENVIRONMENT "OPENDOORS_LOCAL_DISPLAY=window")
+    else()
+        set_tests_properties(${bitmap_tests} PROPERTIES
+            ENVIRONMENT "OPENDOORS_LOCAL_DISPLAY=x11")
+    endif()
 endif()
