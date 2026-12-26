@@ -1,0 +1,7 @@
+build*/
+releases/
+from-pc/
+/data/
+/saves/
+hub/
+__pycache__/

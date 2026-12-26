@@ -1,0 +1,255 @@
+# ANetCRAFT - Getting Started
+
+## Welcome!
+
+ANetCRAFT is inspired by Minecraft but designed specifically for the
+ANSI BBS world. Instead of fancy 3D graphics, you'll explore a
+colorful ANSI world full of resources, caves, monsters, crafting, and
+adventure.
+
+You can still build, explore, and survive however you like -- but
+unlike some sandbox games, ANetCRAFT has a real way to *finish*: four
+depth-tiered levels leading down to a capstone Guardian fight. Beat
+it, and you've won the game. Or don't, and just keep building.
+
+---
+
+## Starting Up
+
+Every time you start the door, you'll see a menu:
+
+1) Continue (only shown if you have a save)
+2) New Game -- Survival
+3) New Game -- Creative
+H) Host Multiplayer
+J) Join Multiplayer
+Q) Quit
+
+Starting a new game overwrites your save the next time you save or
+quit, so pick Continue if you want to keep playing where you left off.
+
+Host starts a fresh shared survival world for you and a friend; Join
+connects to whoever's already hosting in the same save directory. See
+"Local Multiplayer" below for more.
+
+---
+
+## Game Modes
+
+### Survival
+
+This is the recommended way to play.
+
+You begin with almost nothing and must:
+
+* Gather resources
+* Craft better tools
+* Build shelters
+* Fight monsters
+* Explore caves
+* Stay alive
+
+Your health and hunger matter, and the world becomes much more
+dangerous at night. If your health reaches zero, you'll respawn at
+your original starting point with full health and hunger -- you keep
+everything you're carrying, so death costs you a trip back, not your
+inventory.
+
+### Creative
+
+Creative mode gives you unlimited building materials, flight, and
+instant-breaking blocks, with no hunger or death to worry about. Pick
+"New Game -- Creative" from the startup menu to play it.
+
+---
+
+# Your First Day
+
+A good way to start is:
+
+1. Walk around and explore.
+2. Mine trees for wood.
+3. Craft wooden planks and sticks.
+4. Make your first pickaxe.
+5. Mine stone.
+6. Upgrade to stone tools.
+7. Build a small shelter before nightfall.
+
+Once darkness arrives, hostile creatures begin to appear.
+
+---
+
+# The Four Levels
+
+ANetCRAFT's world is organized into four depth-tiered levels. You'll
+see a banner the first time you reach each one:
+
+1. **Surface** -- where you start. Gather your first wood, craft your
+   first tools, survive your first night.
+2. **Shallow Caves** -- coal and iron ore, and your first real
+   hostile-mob pressure. Stone tools recommended.
+3. **Deep Caves** -- gold and diamond ore, lava, and tougher mobs.
+   Iron tools recommended.
+4. **The Depths** -- the deepest, most dangerous layer. Diamond gear
+   recommended. If you've mined a diamond and crafted both a diamond
+   pickaxe and a diamond sword, something stirs down here...
+
+## The Guardian
+
+Reach The Depths with a diamond pickaxe and diamond sword ever
+crafted, and a one-time Guardian encounter appears nearby -- a
+much tougher fight than anything else in the game. Defeat it, and
+you've conquered ANetCRAFT. It also always drops a diamond, so the
+fight is worth it even if you've already got everything else.
+
+Your milestones are tracked behind the scenes as you play -- every
+ore type discovered, every mob type defeated, and every level
+reached -- and saved with your game, whether or not you ever take on
+the Guardian. Each first-time discovery or level reached gets its own
+on-screen message when it happens.
+
+---
+
+# Mining
+
+Most blocks can be mined. Different tools mine different materials
+much faster -- a wood pickaxe struggles against stone; a diamond
+pickaxe cuts through it easily.
+
+As you progress you'll discover:
+
+* Dirt
+* Stone
+* Coal
+* Iron
+* Gold
+* Diamonds
+
+Rare ores are found deeper underground.
+
+---
+
+# Crafting
+
+Crafting allows you to create new items from materials you've
+collected. Some recipes can be crafted anywhere; advanced recipes
+require a Crafting Table nearby (place one first). Upgrade your tools
+through four tiers -- wood, stone, iron, diamond -- to gather resources
+more efficiently.
+
+---
+
+# Building
+
+Nearly every block you collect can be placed back into the world.
+Build houses, towers, underground bases, bridges, mines, fortresses.
+The world is yours to shape.
+
+---
+
+# Mobs
+
+Passive creatures wander the world and provide useful resources.
+Hostile creatures appear mostly at night and underground.
+
+* **Cows** -- passive, drop meat when defeated.
+* **Zombies** -- chase and attack on contact.
+* **Skeletons** -- keep their distance and drop bones.
+* **Creepers** -- stop and arm a short fuse if you stay close; they
+  explode (damaging you and clearing nearby blocks) if you don't back
+  off in time.
+* **The Guardian** -- the capstone fight in The Depths. See above.
+
+---
+
+# Hunger & Health
+
+In Survival mode:
+
+* Taking damage lowers your health.
+* Hunger slowly decreases over time, and eventually starts costing you
+  health if it runs out.
+* Food restores hunger.
+* If your health reaches zero, you respawn at your starting point with
+  full health and hunger, keeping everything you're carrying.
+
+---
+
+# Local Multiplayer
+
+Two players can share one world in real time: one picks Host
+Multiplayer from the startup menu, the other picks Join Multiplayer
+(pointed at the same save directory via `--saves`, if you're not using
+the default). The host runs the actual simulation; the guest sees and
+acts in the same live world.
+
+The `-mp host`/`-mp guest` command-line flags still work too, and are
+the only way to host from a continued save or in Creative mode instead
+of a fresh survival world.
+
+---
+
+# Tips
+
+* Always carry extra blocks.
+* Upgrade your tools whenever possible.
+* Don't dig straight down -- you'll fall through whatever you just
+  mined.
+* Keep food with you.
+* Build a shelter before sunset.
+* Diamonds are rare -- but worth the search, and you'll need them for
+  the Guardian fight.
+* Explore! Every world is randomly generated (or pick your own with
+  `-seed`).
+
+---
+
+# Keyboard Controls
+
+Movement
+A / D ........ Walk Left / Right
+W / Space .... Jump (Survival) / Fly Up (Creative)
+S ............ Crouch/Swim Down (Survival) / Fly Down (Creative)
+
+Cursor
+Arrow Keys ... Move the mine/place cursor
+
+Actions
+F ............ Mine / Attack
+P ............ Place Block
+E ............ Eat Food
+I ............ Inventory
+C ............ Craft
+? ............ Help (paginated -- Left/Right or Space to page)
+Q ............ Quit (asks to confirm, then returns to the main menu)
+
+---
+
+# In-Game Help
+
+Press ? any time during play for a detailed, paginated reference --
+controls, survival/health/death, mining/tools/crafting, mobs and
+combat, the level/Guardian progression, and multiplayer, each on its
+own page. Left/Right or Space pages through it; ? or Esc closes it.
+
+---
+
+# Quitting
+
+Press Q and you'll be asked to confirm before anything happens -- a
+single mistyped key can't end your session by accident. Confirming
+saves your progress and returns you to the main menu, not out of the
+door entirely, so you can jump straight into another game (or Continue
+the one you just left).
+
+---
+
+# There's a Real Way to Finish -- But No Wrong Way to Play
+
+Some players will make a beeline for the Guardian. Others will spend
+their whole session building a city on the surface and never go near
+The Depths at all. Both are playing the game right.
+
+Every world is unique. Every adventure is your own.
+
+Good luck... and welcome to **ANetCRAFT!**
