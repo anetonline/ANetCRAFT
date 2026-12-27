@@ -3,7 +3,7 @@
 <img width="1326" height="979" alt="image" src="https://github.com/user-attachments/assets/770aab15-45f9-41a4-9c1b-d13bbeba1f91" />
 
 
-# ANetCRAFT v2.0.0
+# ANetCRAFT v2.0.1
 
 **A game of digging, building and staying alive, for BBS systems** - by StingRay,
 A-Net Online BBS (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
@@ -28,6 +28,12 @@ place to spend the night. Below lie caves, ore, lava, and the hall of the Guardi
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
+
+## What's new in 2.0.1
+
+- A line that paused for a second lost the rest of what was on its way: HD could
+  switch itself off after a minute of waiting, or the screen was left garbled.
+  Now the door waits for the line and carries on.
 
 ## What's new in 2.0.0
 
