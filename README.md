@@ -2,7 +2,6 @@
 
 <img width="1326" height="979" alt="image" src="https://github.com/user-attachments/assets/770aab15-45f9-41a4-9c1b-d13bbeba1f91" />
 
-
 # ANetCRAFT v2.0.1
 
 **A game of digging, building and staying alive, for BBS systems** - by StingRay,
