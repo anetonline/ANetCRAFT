@@ -79,10 +79,12 @@ anetcraft: {
         cmd: /path/to/anetcraft/anetcraft
         args: [ "-D", "{dropFilePath}" ]
         cwd: /path/to/anetcraft
-        io: socket
+        io: stdio
     }
 }
 ```
+
+It has to be `io: stdio`: with `io: socket`, callers see a blank screen.
 
 ### Other BBS software
 
