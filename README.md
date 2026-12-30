@@ -2,7 +2,7 @@
 
 <img width="1326" height="979" alt="image" src="https://github.com/user-attachments/assets/770aab15-45f9-41a4-9c1b-d13bbeba1f91" />
 
-# ANetCRAFT v2.0.2
+# ANetCRAFT v2.0.3
 
 **A game of digging, building and staying alive, for BBS systems** - by StingRay,
 A-Net Online BBS (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
@@ -27,6 +27,15 @@ place to spend the night. Below lie caves, ore, lava, and the hall of the Guardi
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
+
+## What's new in 2.0.3
+
+- **Faster:** each screen update goes out at once, instead of waiting for the caller's
+  computer to confirm the one before.
+- **Windows:** faster for callers. The game no longer draws everything a second time
+  in the window on the BBS computer, so that window stays blank during a call.
+- If the BBS gave the caller's speed as 0 in DOOR32.SYS, the game ran on the BBS
+  computer's own screen and the caller saw nothing. It now goes to the caller.
 
 ## What's new in 2.0.2
 

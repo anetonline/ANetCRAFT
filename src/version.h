@@ -1,4 +1,4 @@
 #ifndef AC_VERSION_H
 #define AC_VERSION_H
-#define ANETCRAFT_VERSION "2.0.2"
+#define ANETCRAFT_VERSION "2.0.3"
 #endif
