@@ -7,12 +7,12 @@ Unpack the archive for your system into a folder of its own, for example
 
 | Archive | Use on |
 |---|---|
-| `anetcraft_v2.0.3_linux-x64-static.tar.gz` | 64-bit Linux (any distribution - no libraries needed) |
-| `anetcraft_v2.0.3_linux-arm64-pi.tar.gz` | Raspberry Pi 3 or newer running 64-bit Raspberry Pi OS, other ARM64 Linux |
-| `anetcraft_v2.0.3_win64.zip` | 64-bit Windows |
-| `anetcraft_v2.0.3_win32.zip` | 32-bit Windows, or if the 64-bit one won't start |
-| `anetcraft_v2.0.3_freebsd-x64.tar.gz` | 64-bit FreeBSD 14 or newer (no libraries needed) |
-| `anetcraft_v2.0.3_macos.tar.gz` | macOS 11 or newer, Apple silicon or Intel |
+| `anetcraft_v2.0.4_linux-x64-static.tar.gz` | 64-bit Linux (any distribution - no libraries needed) |
+| `anetcraft_v2.0.4_linux-arm64-pi.tar.gz` | Raspberry Pi 3 or newer running 64-bit Raspberry Pi OS, other ARM64 Linux |
+| `anetcraft_v2.0.4_win64.zip` | 64-bit Windows |
+| `anetcraft_v2.0.4_win32.zip` | 32-bit Windows, or if the 64-bit one won't start |
+| `anetcraft_v2.0.4_freebsd-x64.tar.gz` | 64-bit FreeBSD 14 or newer (no libraries needed) |
+| `anetcraft_v2.0.4_macos.tar.gz` | macOS 11 or newer, Apple silicon or Intel |
 
 On Linux, make sure the program is executable: `chmod +x anetcraft`.
 
@@ -177,8 +177,8 @@ Background syncs print nowhere, so the result of the last one is kept in
 - Callers need an ANSI terminal of at least 80x24 with the CP437 character
   set (SyncTERM, NetRunner, Mystic/ENiGMA web clients, PuTTY with CP437...).
   Callers without ANSI are told so and can still choose to try.
-- **HD** needs SyncTERM 2.0 in an 80-column screen mode with 8- or 9-pixel wide
-  characters. The pictures are sent once per call and take about 470 KB
+- **HD** needs SyncTERM 1.10 or newer, or RGTerm, in an 80-column screen mode with
+  8- or 9-pixel wide characters. Music needs SyncTERM 2.0 or RGTerm. The pictures are sent once per call and take about 470 KB
   (SyncTERM with JPEG XL; more without); the sounds (460 KB) and the music are
   kept in SyncTERM's cache for the next call, and are sent while the caller
   is in the menu.

@@ -21,7 +21,7 @@ else()
     set(OPENDOORS_LINK_TARGET OpenDoors::Static)
 endif()
 
-add_executable(anetcraft src/main.c src/items.c src/world.c src/sim.c src/view.c src/view_hd.c src/ui.c src/term.c src/caps.c src/inflate.c src/hd_data.c
+add_executable(anetcraft src/main.c src/seat.c src/items.c src/world.c src/sim.c src/view.c src/view_hd.c src/ui.c src/term.c src/caps.c src/inflate.c src/hd_data.c
     src/files.c src/prefs.c src/share.c src/scores.c src/ibbs.c src/snd.c src/sound_data.c src/music_data.c)
 target_compile_options(anetcraft PRIVATE -Wall -Wextra)
 if(AC_TESTING)

@@ -35,7 +35,7 @@ Your worlds are saved when you leave, and also if you lose the connection.
 | H | help |
 | Q | save, and back to the menu |
 
-With **SyncTERM 2.0** you can hold keys down and let go to stop. In other
+With **SyncTERM 2.0** or **RGTerm** you can hold keys down and let go to stop. In other
 terminals a key you hold keeps working for as long as it repeats.
 
 ## The first day
@@ -96,3 +96,8 @@ your next visit.
 
 **Best survivors** keeps your best world. If your BBS shares scores with others,
 Left and Right show the best players of all of them.
+
+## HD in SyncTERM 1.10
+
+In SyncTERM 1.10 moving pictures flicker in HD, so Auto stays with 24-bit color
+there. You can still pick HD yourself. SyncTERM 2.0 and RGTerm show it smoothly.

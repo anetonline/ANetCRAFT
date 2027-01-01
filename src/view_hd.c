@@ -10,6 +10,7 @@
  *   4. everything that moves
  * Pastes are terminal macros (DECDMAC) holding the command up to its
  * numbers, so a creature costs about 20 bytes. */
+#include "caps.h"
 #include "view.h"
 #include "sim.h"
 #include "hd.h"
@@ -28,12 +29,26 @@ static unsigned s_key[WH][WW];          /* what is painted there now; 0 nothing 
 /* A frame is put together here first: one just like the last isn't sent. */
 static char s_frame[200000], s_last[200000];
 static size_t s_len;
+/* A macro holds the first part of a command, and the rest follows it as text.
+ * SyncTERM joins the two; RGTerm runs the macro by itself and would print the
+ * rest on the screen.  So only SyncTERM gets macros, and for the others the
+ * first part is kept here and sent each time. */
+static char s_body[64][256];
+static void spell_out(char *b, size_t n)
+{
+    char rest[256];
+    int m = 0, at = 0;
+    if (caps_macros() || sscanf(b, "\x1b[%d*z%n", &m, &at) != 1 || !at || m < 0 || m > 63) return;
+    snprintf(rest, sizeof rest, "%s", b + at);
+    snprintf(b, n, "%s%s", s_body[m], rest);
+}
 static void out(const char *fmt, ...)
 {
-    char b[320];
+    char b[520];
     size_t n;
     va_list ap;
-    va_start(ap, fmt); n = (size_t)vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    spell_out(b, sizeof b); n = strlen(b);
     if (n < sizeof b && s_len + n < sizeof s_frame) { memcpy(s_frame + s_len, b, n + 1); s_len += n; }
 }
 static unsigned hash(int a, int b) { unsigned h = (unsigned)a * 374761393u + (unsigned)b * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
@@ -45,11 +60,14 @@ static signed char s_macro[HD_COUNT];   /* the terminal macro that pastes it; 0 
 static int s_macros;
 static void define_macro(int n, const char *body)
 {
+    if (!caps_macros()) { if (n >= 0 && n < 64) snprintf(s_body[n], sizeof s_body[n], "%s", body); return; }
+    {
     char b[320];
     int o = snprintf(b, sizeof b, "\x1bP%d;0;1!z", n);
     for (; *body && o < (int)sizeof b - 4; body++) o += snprintf(b + o, sizeof b - (size_t)o, "%02x", (unsigned char)*body);
     snprintf(b + o, sizeof b - (size_t)o, ST);
     out("%s", b);
+    }
 }
 /* w x h from (sx, sy) in a picture of the sheet, to (x, y) */
 static void piece(int id, int sx, int sy, int w, int h, int x, int y, int masked)

@@ -10,6 +10,7 @@ program is run as a prefix: tests/play.py arch -x86_64 ./anetcraft"""
 import atexit, os, re, select, shutil, socket, subprocess, sys, tempfile, time
 
 APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
+REV, VER = (b"1;333", b"RGTERM v1.17 (Linux)") if os.environ.get("PLAY_AS") == "rgterm" else (b"1;332", b"SyncTERM 1.10a") if os.environ.get("PLAY_AS") == "1.10" else (b"2;0", b"SyncTERM 2.0")      # who answers
 
 
 class Call:
@@ -52,15 +53,18 @@ class Call:
             elif not self.hd:
                 continue
             elif end == b"c" and pre == b"":
-                out += b"\x1b[=67;84;101;114;109;2;0c"
+                out += b"\x1b[=67;84;101;114;109;%sc" % REV
             elif end == b"c" and pre == b"<":
                 out += b"\x1b[<0;1;2;3;4;6;7c"
+            elif end == b"n" and pre == b"=" and arg == b"3":
+                out += b"\x1b[=3;%d;%dn" % (self.hd[1], self.hd[0])
             elif end == b"t" and arg == b"16":
-                out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
+                if VER != b"SyncTERM 1.10a":               # it has no answer to this one
+                    out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
             elif apc and apc.startswith(b"SyncTERM:"):
                 part = apc.split(b";")
                 if apc == b"SyncTERM:VER":
-                    out += APC + b"VER;SyncTERM 2.0" + ST
+                    out += APC + b"VER;" + VER + ST
                 elif apc == b"SyncTERM:Q;JXL":
                     out += b"\x1b[=1;1-n"
                 elif apc == b"SyncTERM:Q;midi":
@@ -87,6 +91,7 @@ class Call:
                 if not d:
                     self.fail("%s: the door hung up" % what)
                 self.raw += d
+                assert not VER.startswith(b"RGTERM") or b"\x1bP" not in self.raw[-len(d) - 1:], "RGTerm runs a macro by itself: half a command spills on the screen"
                 self.new += d
                 self.answer(d)
             if want() if callable(want) else re.search(want, self.text()):
@@ -162,6 +167,26 @@ if not before or any(os.path.getmtime(os.path.join(worlds, f)) <= t for f, t in 
     sys.exit("FAILED: the world was not saved after a hang-up")
 print("  ok: the world was saved after the hang-up")
 
+print("the same player on two nodes")
+a = Call(cmd, name="Twice")
+a.enter(b"S")
+a.until("Surface", 20, "in a new world")
+a.leave()
+a.key(b"S")
+a.until("Welcome back", 20, "and back in it")
+b = Call(cmd, name="Twice")
+b.enter(b"S")
+b.until("Welcome back", 20, "the second call has it now")
+a.until("ON ANOTHER NODE", 15, "the first one is told")
+b.leave()
+files = lambda: {f: open(os.path.join(worlds, f), "rb").read() for f in os.listdir(worlds) if f.endswith(".sav")}
+now = files()
+a.hang_up()
+if files() != now:
+    sys.exit("FAILED: the old session wrote over the new one")
+print("  ok: the old session wrote nothing")
+b.hang_up()
+
 print("two callers in the shared world")
 a, b = Call(cmd, name="Alice"), Call(cmd, name="Bob")
 a.enter(b"T")
@@ -181,14 +206,18 @@ if not os.path.exists(os.path.join(worlds, "together.sav")):
     sys.exit("FAILED: the shared world was not saved")
 print("  ok: the shared world was saved")
 
-for cell in ((8, 16), (9, 16), (8, 14), (8, 8)):
+for cell in () if VER == b"SyncTERM 1.10a" else ((8, 16), (9, 16), (8, 14), (8, 8)):      # there HD is only for who picks it
     print("HD, %dx%d characters" % cell)
     c = Call(cmd, hd=cell)
     c.enter(b"S")
     c.until(lambda: b"SyncTERM:P;" in c.new and "Day" in c.text(), 60, "the world in pictures")
     if b"LoadPBM" not in c.raw:
         c.fail("no mask sent: SyncTERM ignores a JXL's alpha")
-    c.until(lambda: re.search(rb"QueueMIDI;anetcraft-(day|night)", c.raw), 30, "with music")
+    if VER == b"SyncTERM 1.10a":                       # it has no MIDI
+        c.until(lambda: time.sleep(3) or True, 9, "no music, and none sent")
+        if b"QueueMIDI" in c.raw: sys.exit("FAILED: music sent to a SyncTERM 1.10")
+    else:
+        c.until(lambda: re.search(rb"QueueMIDI;anetcraft-(day|night)", c.raw), 30, "with music")
     c.hang_up()
 print("a screen mode without HD")
 c = Call(cmd, hd=(16, 16))

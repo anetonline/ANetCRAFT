@@ -2,7 +2,7 @@
 
 <img width="1326" height="979" alt="image" src="https://github.com/user-attachments/assets/770aab15-45f9-41a4-9c1b-d13bbeba1f91" />
 
-# ANetCRAFT v2.0.3
+# ANetCRAFT v2.0.4
 
 **A game of digging, building and staying alive, for BBS systems** - by StingRay,
 A-Net Online BBS (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
@@ -10,10 +10,10 @@ A-Net Online BBS (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
 You start in a field with empty hands. Dig into a tree, make a pickaxe, and find a
 place to spend the night. Below lie caves, ore, lava, and the hall of the Guardian.
 
-- **HD in SyncTERM 2.0**: detailed blocks and creatures, smooth scrolling and real
+- **HD in SyncTERM 1.10 or newer and RGTerm**: detailed blocks and creatures, smooth scrolling and real
   light. 24-bit and 256-color half-block displays, and 16-color ANSI for every
   other terminal.
-- Sounds and six pieces of music (SyncTERM 2.0).
+- Sounds and six pieces of music (SyncTERM 2.0 or RGTerm).
 - A new world for every player: plains, forest, desert and snow, with caves, ore,
   water, lava, and chests to find.
 - Day and night, hunger, farming, cooking, armor, bows, beds, doors, ladders and
@@ -27,6 +27,16 @@ place to spend the night. Below lie caves, ore, lava, and the hall of the Guardi
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
+
+## What's new in 2.0.4
+
+- HD now works in RGTerm too. In SyncTERM 1.10a you can turn it on yourself; Auto
+  stays with 24-bit color there, because moving pictures flicker in HD. SyncTERM 2.0
+  is as it was.
+- Fixes for a player who is on two nodes at once: the newest call carries on, and the
+  older one says so and stops. Nobody gets locked out.
+- On a slow line a caller no longer misses out on HD, sound and music because the
+  terminal's answer came late.
 
 ## What's new in 2.0.3
 

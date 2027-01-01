@@ -4,6 +4,7 @@
  * Entry point: OpenDoors set-up, the menu, keys, and the game's clock. */
 #include "OpenDoor.h"
 #include "term.h"
+#include "seat.h"
 #include "sim.h"
 #include "view.h"
 #include "ui.h"
@@ -233,10 +234,12 @@ static const char *who(void)            /* the name in the save, however it was 
     s[i] = 0;
     return s;
 }
+static int s_lost;
 static int keep_world(void)
 {
     if (G.together) return share_save();
     if (!g_path[0]) return 1;
+    if (!seat_mine()) { s_lost = 1; return 1; }             /* a newer session has this world: leave it be */
     make_dir("data"); make_dir("data/worlds");
     return save_game(g_path, who(), PART_PLAYER | PART_WORLD);
 }
@@ -254,7 +257,7 @@ static int leave_world(void)
     if (together) share_leave(); else ok = keep_world();
     g_path[0] = 0;
     s_rank = s_better = 0;
-    if (!G.p.creative && s.score > 0) {
+    if (!s_lost && !G.p.creative && s.score > 0) {
         s_rank = scores_add(&s, &s_better);
         if (s_better) ibbs_queue(g_player, s.score, IBBS_BOARD);
     }
@@ -413,7 +416,7 @@ static void test_setup(void)
 
 static void play(void)
 {
-    uint64_t now, saved = term_now(), last_key = saved;
+    uint64_t now, saved = term_now(), last_key = saved, looked = saved;
     Input in;
     sim_sound = on_sound; sim_broke = view_broke;
     ui_idle = G.together ? behind : NULL;
@@ -454,6 +457,7 @@ static void play(void)
         if (term_now() > s_next + 500) s_next = term_now();
         snd_poll(); pick_music();
         if (term_pace_ready(TICK_MS)) { view_draw(); scr_flush(); term_pace_sent(); }
+        if (!G.together && term_now() - looked > 3000) { looked = term_now(); if (!seat_mine()) { s_lost = 1; break; } }
         if (term_now() - saved > 60000) { if (!keep_world()) say("The world could not be saved! Tell the sysop."); saved = term_now(); }
         now = term_now();
         if (now < s_next) term_sleep((int)(s_next - now));
@@ -610,6 +614,7 @@ static void lobby(void)
             int creative = pick == L_BUILD, fresh = 0;
             if (pick == L_TOGETHER) {
                 int how = share_join(g_player, who());
+                s_lost = 0;
                 if (how != JOIN_OK) {
                     notice("NOT THIS TIME", how == JOIN_FULL ? "The world is full: eight are in it already." : how == JOIN_TWICE ? "You're already in there, on another node." : "The shared world can't be opened. Tell the sysop.");
                     continue;
@@ -628,6 +633,7 @@ static void lobby(void)
                 fresh = 1;
             }
             world_path(creative, path, sizeof path);
+            seat_take(path); s_lost = 0;
             if (fresh || !have[creative] || !load_game(path, who(), PART_PLAYER | PART_WORLD)) {
                 char bad[100];
                 if (have[creative] && !fresh) {          /* it's there but can't be read: keep it for the sysop */
@@ -643,6 +649,7 @@ static void lobby(void)
             G.together = 0;
             snprintf(g_path, sizeof g_path, "%s", path);
             play();
+            if (s_lost && term_online()) notice("ON ANOTHER NODE", "You came in again and went on with this world there.");
             if (s_better && s_rank && term_online()) show_scores(s_rank);
         }
         if (!term_online()) return;
